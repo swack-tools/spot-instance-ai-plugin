@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "fleet": {
+      "command": "python3",
+      "args": [
+        "-B",
+        "${PLUGIN_ROOT}/scripts/spot_mcp_server.py"
+      ]
+    }
+  }
+}

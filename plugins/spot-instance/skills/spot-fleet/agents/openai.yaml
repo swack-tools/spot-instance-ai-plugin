@@ -1,0 +1,3 @@
+display_name: "Spot Instance Coordinator"
+short_description: "Open the 4-tab Spot Coordinator dashboard for Fleet & SSH, Observability, Spot Finder, and Billing."
+default_prompt: "Open the Spot Instance Coordinator dashboard and summarize active Spot VMs and SSH commands."

@@ -1,0 +1,60 @@
+<p class="eyebrow">Setup &amp; configuration</p>
+<h1>Install in your<span> coding client</span></h1>
+<p class="lead">Spot Instance Coordinator builds deterministic archives for Antigravity, Claude Code, Claude Desktop, Codex CLI, and Codex Desktop from one canonical repository.</p>
+
+<nav class="toc" aria-label="On this page">
+  <a href="#quickstart">Requirements</a>
+  <a href="#antigravity">Antigravity</a>
+  <a href="#claude-code">Claude Code</a>
+  <a href="#claude-desktop">Claude Desktop</a>
+  <a href="#codex-cli">Codex CLI</a>
+  <a href="#codex-desktop">Codex Desktop</a>
+  <a href="#connect">Live GCP config</a>
+</nav>
+
+<section id="quickstart">
+  <h2>Requirements</h2>
+  <ul>
+    <li><strong>Python 3.9 or later</strong> (pure standard library; zero third-party Python dependencies).</li>
+    <li><strong>Google Cloud CLI (<code>gcloud</code>)</strong> with an active project for Live GCP Mode, or set <code>SPOT_DEMO_MODE=1</code> for offline Demo Mode.</li>
+  </ul>
+</section>
+
+<section id="antigravity">
+  <h2>Antigravity (Desktop, IDE, and CLI)</h2>
+  <p>Install from a built archive or extracted plugin directory:</p>
+  <pre><code>python3 -B scripts/package_release.py dist
+agy plugin validate --strict dist/spot-instance-agy-cli.zip
+agy plugin install dist/spot-instance-agy-cli.zip</code></pre>
+</section>
+
+<section id="claude-code">
+  <h2>Claude Code</h2>
+  <p>Add the local marketplace and install <code>spot-instance</code>:</p>
+  <pre><code>claude plugin marketplace add ./
+claude plugin install spot-instance@spot-instance-local</code></pre>
+</section>
+
+<section id="claude-desktop">
+  <h2>Claude Desktop</h2>
+  <p>Upload <code>dist/spot-instance-claude-desktop.zip</code> under <strong>Customize → Plugins</strong>, or open <code>dist/spot-instance-claude-desktop.mcpb</code> as an Anthropic Desktop Extension.</p>
+</section>
+
+<section id="codex-cli">
+  <h2>Codex command-line tool</h2>
+  <pre><code>codex plugin marketplace add ./
+codex plugin add spot-instance@spot-instance-local</code></pre>
+</section>
+
+<section id="codex-desktop">
+  <h2>Codex Desktop</h2>
+  <p>Import <code>dist/spot-instance-codex-desktop.zip</code> or add the local marketplace in Codex Desktop <strong>Settings → Plugins</strong>.</p>
+</section>
+
+<section id="connect">
+  <h2>Live GCP configuration</h2>
+  <p>When <code>gcloud</code> has an active project configured, Spot Instance Coordinator starts in Live GCP Mode automatically. Override defaults with environment variables or <code>spot_configure</code>:</p>
+  <pre><code>export SPOT_GCP_PROJECT="my-gcp-project"
+export SPOT_DEMO_MODE="false"
+export SPOT_HOOK_MODE="enforce"</code></pre>
+</section>

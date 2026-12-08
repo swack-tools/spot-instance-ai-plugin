@@ -1,0 +1,3 @@
+display_name: "Spot Cloud Ops"
+short_description: "Inspect GCP Cloud Logging, Cloud Monitoring CPU metrics, and serial bootstrap logs."
+default_prompt: "Query Cloud Logging, Cloud Monitoring CPU metrics, and serial bootstrap logs for a Spot VM."

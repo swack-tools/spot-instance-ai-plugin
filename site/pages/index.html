@@ -1,0 +1,87 @@
+<p class="eyebrow">ANTIGRAVITY · CLAUDE · CODEX · GCP SPOT COORDINATOR</p>
+<h1>Find Spot deals, launch VMs,<br><span>and connect over SSH</span></h1>
+<p class="eyebrow">6 slash commands · 6 skills · 17 MCP tools · 3 lifecycle hooks · 4-tab MCP App UI</p>
+<p class="lead">Compare <code>arm64</code> and <code>amd64</code> (<code>x86_64</code>) Spot deals across 32 GCP regions, configure OS images, packages, disks, and native <code>sshd</code> with idle/TTL auto-delete, sync OpenSSH configs, inspect 120-second Ops Agent telemetry, and track passive spend.</p>
+<div class="actions"><a class="button" href="install.html">Install in your client <span aria-hidden="true">→</span></a><a class="button secondary" href="ui-tour.html">Explore MCP App UI</a></div>
+<div class="facts"><span>Pure Python stdlib MCP server</span><span>Interactive 4-tab Coordinator UI</span><span>Live GCP Mode by default</span></div>
+
+<section class="showcase" data-showcase aria-label="Interactive Spot Instance Coordinator MCP App showcase">
+  <div class="showcase-tabs" role="tablist" aria-label="Spot Coordinator UI views">
+    <button type="button" class="showcase-tab" role="tab" aria-selected="true"
+      data-src="assets/screenshots/01-regional-fleet-topology.png"
+      data-alt="Global Geo Map Canvas2D view showing GCP regions, price factors, and active Spot VMs."
+      data-title="1. Geo Map &amp; Regional Rates"
+      data-desc="Interactive Canvas2D geo map showing GCP regions across 5 geo-areas, regional price factors, and active Spot nodes.">1 Geo Map</button>
+    <button type="button" class="showcase-tab" role="tab" aria-selected="false"
+      data-src="assets/screenshots/02-runner-pools-and-leases.png"
+      data-alt="Spot Deal Finder ranking arm64 and x86_64 machine types by value per dollar."
+      data-title="2. Deal Finder"
+      data-desc="Filter and rank Spot VM deals by architecture, geo-area, vCPU, RAM, ISA features, and live regional quotas.">2 Deal Finder</button>
+    <button type="button" class="showcase-tab" role="tab" aria-selected="false"
+      data-src="assets/screenshots/03-dedicated-builders-modal.png"
+      data-alt="Launch Studio configurator for OS, packages, disk, networking, TTL, and dry-run preview."
+      data-title="3. Launch Studio"
+      data-desc="Configure OS images, package bundles, disk sizes, network tiers, idle/TTL auto-delete, and Cloud Ops Agent with mandatory dry-run preview.">3 Launch Studio</button>
+    <button type="button" class="showcase-tab" role="tab" aria-selected="false"
+      data-src="assets/screenshots/04-spot-shape-qualifier.png"
+      data-alt="Instances and OpenSSH config generator with managed ownership badges."
+      data-title="4. Instances &amp; SSH"
+      data-desc="Inspect active VMs, separate plugin-managed VMs from pre-existing protected hosts, and generate Host spot-&lt;name&gt; OpenSSH configs.">4 Instances &amp; SSH</button>
+    <button type="button" class="showcase-tab" role="tab" aria-selected="false"
+      data-src="assets/screenshots/05-oom-and-scaling-guard.png"
+      data-alt="GCP Cloud Logging, Cloud Monitoring CPU sparkline, and serial bootstrap logs."
+      data-title="5. Cloud Ops Telemetry"
+      data-desc="Stream GCP Cloud Logging v2 entries, 120-second Ops Agent Monitoring metrics, and serial bootstrap markers.">5 Cloud Ops</button>
+    <button type="button" class="showcase-tab" role="tab" aria-selected="false"
+      data-src="assets/screenshots/06-spend-and-settings.png"
+      data-alt="Passive spend telemetry and multi-cloud SpotProvider roadmap."
+      data-title="6. Billing &amp; Clouds"
+      data-desc="Track passive hourly burn, BigQuery billing statements/credits, and the multi-cloud SpotProvider roadmap.">6 Billing &amp; Clouds</button>
+  </div>
+  <figure class="shot">
+    <img data-showcase-img src="assets/screenshots/01-regional-fleet-topology.png" width="1440" height="900" alt="Global Geo Map Canvas2D view showing GCP regions, price factors, and active Spot VMs." data-caption="Spot Instance Coordinator — Geo Map &amp; Regional Rates (click any screenshot to zoom)">
+  </figure>
+  <p class="showcase-caption"><strong data-showcase-title>1. Geo Map &amp; Regional Rates</strong> — <span data-showcase-desc>Interactive Canvas2D geo map showing GCP regions across 5 geo-areas, regional price factors, and active Spot nodes.</span></p>
+</section>
+
+<section aria-labelledby="capabilities">
+  <h2 id="capabilities">Built for safe, low-cost Spot coordination</h2>
+  <div class="cards">
+    <article><span class="number">01 / DEAL FINDER</span><h3>Rank Spot VM deals</h3><p><code>spot_find_deals</code></p><p class="muted">Compare <code>arm64</code> (Axion, Ampere) and <code>amd64</code> (<code>E2</code>, <code>N4</code>, <code>C4</code>, <code>C4D</code>) shapes across 32 GCP regions by hourly rate and live quotas.</p></article>
+    <article><span class="number">02 / LAUNCH STUDIO</span><h3>Configure OS &amp; watchdog</h3><p><code>spot_launch_instance</code></p><p class="muted">Choose OS presets, package bundles, Hyperdisk/PD sizes, network tiers, idle watchdog, and <code>--max-run-duration</code> auto-delete.</p></article>
+    <article><span class="number">03 / OPENSSH &amp; SSHD</span><h3>Connect in one command</h3><p><code>spot_ssh_config + spot_configure_sshd</code></p><p class="muted">Sync <code>~/.ssh/config.d/spot-instance.conf</code>, apply <code>sshd -t</code>-validated <code>99-spot-native.conf</code> drop-ins, and verify SSH.</p></article>
+    <article><span class="number">04 / CLOUD OPS</span><h3>Stream GCP telemetry</h3><p><code>spot_ops_telemetry</code></p><p class="muted">Install <code>google-cloud-ops-agent</code> and inspect 120-second CPU, memory, disk I/O, IOPS, network, logs, and SSH probes.</p></article>
+    <article><span class="number">05 / SAFETY HOOKS</span><h3>Protect existing VMs</h3><p><code>spot_terminate + hooks</code></p><p class="muted">Require <code>confirm: true</code> on mutations, block unsafe raw <code>gcloud</code> deletes, and protect pre-existing non-Spot hosts.</p></article>
+    <article><span class="number">06 / PORTABLE</span><h3>Ship to six client targets</h3><p><code>scripts/package_release.py</code></p><p class="muted">Build deterministic archives for Antigravity, Claude Code, Claude Desktop (<code>.mcpb</code> + <code>.zip</code>), Codex CLI, and Codex Desktop.</p></article>
+  </div>
+</section>
+
+<section class="split" aria-labelledby="how-it-works">
+  <div>
+    <p class="eyebrow">Zero-dependency runtime</p>
+    <h2 id="how-it-works">One stdlib Python server,<br>native across every client</h2>
+    <p><code>plugins/spot-instance/scripts/spot_mcp_server.py</code> uses only the Python 3.9+ standard library and bundles a self-contained single-file MCP App UI in <code>assets/dashboard.html</code>.</p>
+    <p>When <code>gcloud</code> has an active project, the server starts in Live GCP Mode automatically—or set <code>SPOT_DEMO_MODE=1</code> to explore offline Demo Mode.</p>
+  </div>
+  <aside class="callout">
+    <h3>Three steps to launch safely</h3>
+    <ol>
+      <li>Install the package for Antigravity, Claude, or Codex.</li>
+      <li>Open <strong>Spot Instance Coordinator</strong> or run <code>/spot-instance:deals</code>.</li>
+      <li>Preview with <code>confirm: false</code> before launching live Spot VMs.</li>
+    </ol>
+    <a href="install.html#quickstart">Follow the install guide →</a>
+  </aside>
+</section>
+
+<section aria-labelledby="choose-client">
+  <h2 id="choose-client">Choose your client</h2>
+  <div class="link-grid">
+    <a href="install.html#antigravity">Antigravity <span>Side-pane UI, 6 skills, hooks →</span></a>
+    <a href="install.html#claude-code">Claude Code <span>6 slash commands, skills &amp; hooks →</span></a>
+    <a href="install.html#claude-desktop">Claude Desktop <span>Official .mcpb bundle or plugin ZIP →</span></a>
+    <a href="install.html#codex-cli">Codex command-line <span>Marketplace + $spot-* skills →</span></a>
+    <a href="install.html#codex-desktop">Codex Desktop <span>App-server marketplace package →</span></a>
+    <a href="ui-tour.html">MCP App UI Tour <span>Inspect interactive views →</span></a>
+  </div>
+</section>

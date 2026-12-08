@@ -1,0 +1,14 @@
+.DS_Store
+__pycache__/
+*.pyc
+*.pyo
+.env
+.env.*
+!.env.example
+.data/
+dist/
+node_modules/
+ui/node_modules/
+.vale/styles/Google/
+.vale/styles/Vale/
+*.tmp

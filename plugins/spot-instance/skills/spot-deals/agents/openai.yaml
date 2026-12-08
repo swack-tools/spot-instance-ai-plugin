@@ -1,0 +1,3 @@
+display_name: "Spot Deal Finder"
+short_description: "Rank GCP Spot VM deals across AMD64 and ARM64, regions, ISA features, and disk types."
+default_prompt: "Find the best-value GCP Spot VM deals across AMD64 and ARM64."

@@ -1,0 +1,34 @@
+<p class="eyebrow">Operations &amp; safety</p>
+<h1>Slash commands, skills,<br><span>and safety hooks</span></h1>
+<p class="lead">Every command, skill, and lifecycle hook enforces dry-run previews, Spot termination and auto-delete defaults, pre-existing VM protection, and validated <code>sshd</code> configs.</p>
+
+<section id="commands">
+  <h2>Six slash commands (Claude) and six skills</h2>
+  <div class="table-scroll">
+    <table>
+      <thead><tr><th>Claude Command</th><th>Antigravity / Codex Skill</th><th>Purpose</th></tr></thead>
+      <tbody>
+        <tr><td><code>/spot-instance:deals</code></td><td><code>spot-deals</code></td><td>Rank Spot VM deals across <code>arm64</code> and <code>x86_64</code> regions, ISA features, and quotas.</td></tr>
+        <tr><td><code>/spot-instance:launch</code></td><td><code>spot-launch</code></td><td>Dry-run preview and provision a Spot VM with idle watchdog or TTL auto-delete.</td></tr>
+        <tr><td><code>/spot-instance:ssh</code></td><td><code>spot-ssh</code></td><td>Sync <code>~/.ssh/config.d/spot-instance.conf</code>, configure remote <code>sshd</code>, and verify SSH.</td></tr>
+        <tr><td><code>/spot-instance:ops</code></td><td><code>spot-ops</code></td><td>Query GCP Logging, 120s Monitoring metrics, serial output, and SSH live probes.</td></tr>
+        <tr><td><code>/spot-instance:budget</code></td><td><code>spot-fleet</code></td><td>Audit passive hourly burn, accrued spend, and BigQuery billing telemetry.</td></tr>
+        <tr><td><code>/spot-instance:install-monitoring</code></td><td><code>spot-install-monitoring</code></td><td>Install <code>google-cloud-ops-agent</code> (120-second <code>hostmetrics</code>) across running Spot VMs.</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section id="hooks">
+  <h2>Lifecycle hooks (<code>spot_hooks.py</code>)</h2>
+  <ul>
+    <li><strong><code>SessionStart</code>:</strong> Reports active plugin-managed Spot VMs and local spend telemetry.</li>
+    <li><strong><code>PreToolUse</code>:</strong> Blocks direct <code>gcloud compute instances/disks delete</code> and unguarded <code>gcloud compute instances create</code> commands lacking <code>--provisioning-model=SPOT</code>.</li>
+    <li><strong><code>Stop</code>:</strong> Reminds the operator if plugin-managed Spot VMs remain running.</li>
+  </ul>
+</section>
+
+<section id="agent">
+  <h2>Autonomous <code>spot-fleet-operator</code> subagent</h2>
+  <p>Delegate multi-step deal ranking, dry-run launch planning, SSH/sshd configuration, and observability checks to <code>spot-fleet-operator</code>.</p>
+</section>

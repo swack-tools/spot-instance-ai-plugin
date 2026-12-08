@@ -1,0 +1,3 @@
+display_name: "Spot SSH Configurator"
+short_description: "Generate OpenSSH Host entries, Ed25519 keys, and IAP tunnels for Spot VMs."
+default_prompt: "Generate an OpenSSH configuration block for a Spot VM and verify connectivity if requested."

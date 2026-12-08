@@ -1,0 +1,3 @@
+display_name: "Spot VM Launcher"
+short_description: "Preview and launch auto-expiring GCP Spot VMs with custom OS, packages, and native sshd."
+default_prompt: "Preview a GCP Spot VM launch with dry-run confirmation, native sshd setup, and idle watchdog."

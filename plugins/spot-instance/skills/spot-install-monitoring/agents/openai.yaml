@@ -1,0 +1,3 @@
+display_name: "Spot Install Monitoring"
+short_description: "Install and configure google-cloud-ops-agent (120s hostmetrics) across running Spot VMs."
+default_prompt: "Preview and install google-cloud-ops-agent across running Spot VMs with 120s hostmetrics collection."

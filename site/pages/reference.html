@@ -1,0 +1,43 @@
+<p class="eyebrow">Technical reference</p>
+<h1>Tools, UI resource,<br><span>and release packages</span></h1>
+<p class="lead">Canonical specification of the 17 <code>spot-instance</code> MCP tools, the <code>ui://spot-instance/dashboard.html</code> resource, and the deterministic client release archives.</p>
+
+<section id="tools">
+  <h2>MCP tools (<code>spot-instance</code>)</h2>
+  <div class="table-scroll">
+    <table>
+      <thead><tr><th>Tool</th><th>Mutation Gate</th><th>Summary</th></tr></thead>
+      <tbody>
+        <tr><td><code>spot_dashboard</code></td><td>Read-only</td><td>Open the 4-tab MCP App (<code>Fleet &amp; SSH</code>, <code>Observability</code>, <code>Spot Finder</code>, <code>Billing</code>).</td></tr>
+        <tr><td><code>spot_find_deals</code></td><td>Read-only</td><td>Rank Spot VM deals across 1–64+ vCPU, ISA, DDR4/DDR5, and live regional quotas.</td></tr>
+        <tr><td><code>spot_os_catalog</code></td><td>Read-only</td><td>List OS presets, package bundles, machine series, and providers.</td></tr>
+        <tr><td><code>spot_launch_instance</code></td><td><code>confirm: true</code></td><td>Preview or launch a GCP Spot VM with <code>instance_requirements</code> auto-pick, <code>build_farm_config</code>, <code>floor</code> pinning, native <code>sshd</code>, and SSH verification.</td></tr>
+        <tr><td><code>spot_launch_farm_pair</code></td><td><code>confirm: true</code></td><td>Preview or launch a matched ARM64 + <code>x86_64</code> Spot build-farm pair concurrently.</td></tr>
+        <tr><td><code>spot_instances</code></td><td>Read-only</td><td>List active VMs and distinguish plugin-managed VMs from pre-existing hosts.</td></tr>
+        <tr><td><code>spot_ssh_config</code></td><td>Optional config write</td><td>Generate <code>Host &lt;prefix&gt;&lt;name&gt;</code> OpenSSH configs, clean stale <code>known_hosts</code>, and test SSH.</td></tr>
+        <tr><td><code>spot_configure_sshd</code></td><td><code>confirm: true</code></td><td>Preview or apply <code>/etc/ssh/sshd_config.d/99-spot-native.conf</code> and pubkeys with <code>sshd -t</code> validation.</td></tr>
+        <tr><td><code>spot_ssh_exec</code></td><td><code>confirm: true</code></td><td>Preview or run commands across running Spot VMs over SSH or <code>gcloud compute ssh</code>.</td></tr>
+        <tr><td><code>spot_terminate</code></td><td><code>confirm: true</code></td><td>Preview or delete managed, prefix-authorized, or Spot VMs in parallel with <code>--delete-disks=all</code>.</td></tr>
+        <tr><td><code>spot_sweep_disks</code></td><td><code>confirm: true</code></td><td>List or delete unattached orphan GCE disks.</td></tr>
+        <tr><td><code>spot_ops_telemetry</code></td><td>Read-only</td><td>Query 120s Ops Agent metrics (CPU, Load, Memory, Swap, Disk, IOPS, Network), Logging, serial logs, or SSH live probe.</td></tr>
+        <tr><td><code>spot_install_ops_agent</code></td><td><code>confirm: true</code></td><td>Preview or install <code>google-cloud-ops-agent</code> (120s <code>hostmetrics</code>) in parallel over SSH.</td></tr>
+        <tr><td><code>spot_budget</code></td><td>Local ledger</td><td>Inspect passive Spot spend telemetry and BigQuery billing statements/credits.</td></tr>
+        <tr><td><code>spot_configure</code></td><td>Local <code>0600</code> config</td><td>Save Live/Demo mode, <code>hook_mode</code>, <code>allowed_name_prefixes</code>, and region.</td></tr>
+        <tr><td><code>spot_host_registry</code></td><td>Local registry</td><td>Read, sync (with readiness/ISA/<code>rustc</code> SSH probe), mark ready, pin, or floor <code>~/.spot-fleet/hosts.json</code>.</td></tr>
+        <tr><td><code>spot_scale_queue</code></td><td><code>confirm: true</code></td><td>Queue-aware and idle-guarded Spot autoscaling protecting <code>floor</code> and pinned hosts.</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section id="packages">
+  <h2>Deterministic client packages</h2>
+  <ul>
+    <li><code>spot-instance-agy-cli.zip</code> — Antigravity command-line tool archive</li>
+    <li><code>spot-instance-agy-desktop.plugin</code> — Antigravity Desktop plugin bundle</li>
+    <li><code>spot-instance-claude-cli.zip</code> — Claude Code archive (includes 6 <code>commands/*.md</code>)</li>
+    <li><code>spot-instance-claude-desktop.zip</code> &amp; <code>spot-instance-claude-desktop.mcpb</code> — Claude Desktop ZIP and MCPB bundle</li>
+    <li><code>spot-instance-codex-cli.zip</code> — Codex command-line archive</li>
+    <li><code>spot-instance-codex-desktop.zip</code> — Codex Desktop marketplace archive</li>
+  </ul>
+</section>

@@ -1,0 +1,199 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Resolve and verify release tag
+        id: meta
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import sys
+          from pathlib import Path
+
+          tag = os.environ["TAG"]
+          manifest = json.loads(
+              Path("plugins/spot-instance/.antigravity-plugin/plugin.json").read_text(encoding="utf-8")
+          )
+          manifest_version = str(manifest["version"])
+          m = re.fullmatch(r"v(\d+\.\d+\.\d+)(?:-([0-9A-Za-z][0-9A-Za-z.-]*))?", tag)
+          if not m or m.group(1) != manifest_version:
+              print(
+                  f"::error::Tag {tag} does not match plugin manifest version v{manifest_version} "
+                  f"(expected v{manifest_version} or v{manifest_version}-<prerelease>)",
+                  file=sys.stderr,
+              )
+              raise SystemExit(1)
+
+          version = tag[1:]
+          prerelease = "true" if m.group(2) else "false"
+          with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as out:
+              out.write(f"tag={tag}\n")
+              out.write(f"version={version}\n")
+              out.write(f"prerelease={prerelease}\n")
+          print(f"Resolved tag={tag} version={version} prerelease={prerelease}")
+          PY
+
+      - name: Check repository hygiene
+        run: python3 -B scripts/check_hygiene.py
+
+      - name: Build and verify Side-Pane MCP App UI
+        run: |
+          cd ui
+          npm ci
+          node build.mjs
+          git diff --exit-code ../plugins/spot-instance/assets/dashboard.html
+
+      - name: Validate plugin contract and run unit tests
+        run: |
+          python3 -B scripts/check_plugin.py
+          python3 -B -m unittest discover -s tests -v
+
+      - name: Build deterministic multi-client plugin packages
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          rm -rf "$RUNNER_TEMP/pkg1" "$RUNNER_TEMP/pkg2"
+          python3 -B scripts/package_release.py "$RUNNER_TEMP/pkg1" --version "$VERSION"
+          python3 -B scripts/package_release.py "$RUNNER_TEMP/pkg2" --version "$VERSION"
+          diff -u "$RUNNER_TEMP/pkg1/SHA256SUMS" "$RUNNER_TEMP/pkg2/SHA256SUMS"
+          (cd "$RUNNER_TEMP/pkg1" && sha256sum -c SHA256SUMS)
+          ls -lh "$RUNNER_TEMP/pkg1"
+
+      - name: Validate Antigravity, Claude, Codex, and MCPB packages
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import zipfile
+          from pathlib import Path
+
+          pkg_dir = Path(os.environ["RUNNER_TEMP"]) / "pkg1"
+          version = os.environ["VERSION"]
+          expected_files = {
+              "SHA256SUMS",
+              f"spot-instance-{version}.tar.gz",
+              "spot-instance-agy-cli.zip",
+              "spot-instance-agy-desktop.plugin",
+              "spot-instance-claude-cli.zip",
+              "spot-instance-claude-desktop.zip",
+              "spot-instance-claude-desktop.mcpb",
+              "spot-instance-codex-cli.zip",
+              "spot-instance-codex-desktop.zip",
+          }
+          actual_files = {p.name for p in pkg_dir.iterdir() if p.is_file()}
+          assert actual_files == expected_files, f"Unexpected artifacts: {sorted(actual_files)} != {sorted(expected_files)}"
+
+          for agy_pkg in ("spot-instance-agy-cli.zip", "spot-instance-agy-desktop.plugin"):
+              with zipfile.ZipFile(pkg_dir / agy_pkg) as zf:
+                  names = set(zf.namelist())
+                  for req in ("plugin.json", "mcp_config.json", "hooks.json"):
+                      assert req in names, f"{agy_pkg} missing {req}"
+
+          for claude_pkg in ("spot-instance-claude-cli.zip", "spot-instance-claude-desktop.zip"):
+              with zipfile.ZipFile(pkg_dir / claude_pkg) as zf:
+                  names = set(zf.namelist())
+                  for req in (".claude-plugin/plugin.json", ".mcp.json", "hooks/hooks.json"):
+                      assert req in names, f"{claude_pkg} missing {req}"
+
+          for codex_pkg in ("spot-instance-codex-cli.zip", "spot-instance-codex-desktop.zip"):
+              with zipfile.ZipFile(pkg_dir / codex_pkg) as zf:
+                  names = set(zf.namelist())
+                  for req in (".codex-plugin/plugin.json", ".mcp.json", "hooks/hooks.json"):
+                      assert req in names, f"{codex_pkg} missing {req}"
+
+          with zipfile.ZipFile(pkg_dir / "spot-instance-claude-desktop.mcpb") as zf:
+              names = set(zf.namelist())
+              for req in ("manifest.json", "scripts/spot_mcp_server.py", "assets/dashboard.html"):
+                  assert req in names, f"spot-instance-claude-desktop.mcpb missing {req}"
+              mcpb_manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
+              assert mcpb_manifest.get("version") == version, (
+                  f"MCPB manifest version {mcpb_manifest.get('version')!r} != {version!r}"
+              )
+
+          print("Verified all 9 release artifacts and client package layouts.")
+          PY
+          npx --yes @anthropic-ai/claude-code plugin validate --strict plugins/spot-instance
+          npx --yes @anthropic-ai/claude-code plugin validate --strict .claude-plugin/marketplace.json
+          rm -rf "$RUNNER_TEMP/claude-zip-check" "$RUNNER_TEMP/mcpb-unpacked"
+          unzip -q "$RUNNER_TEMP/pkg1/spot-instance-claude-cli.zip" -d "$RUNNER_TEMP/claude-zip-check"
+          npx --yes @anthropic-ai/claude-code plugin validate --strict "$RUNNER_TEMP/claude-zip-check"
+          npx --yes @anthropic-ai/mcpb@2.1.2 info "$RUNNER_TEMP/pkg1/spot-instance-claude-desktop.mcpb"
+          npx --yes @anthropic-ai/mcpb@2.1.2 unpack "$RUNNER_TEMP/pkg1/spot-instance-claude-desktop.mcpb" "$RUNNER_TEMP/mcpb-unpacked"
+          npx --yes @anthropic-ai/mcpb@2.1.2 validate "$RUNNER_TEMP/mcpb-unpacked/manifest.json"
+
+      - name: Upload workflow release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: spot-instance-release-${{ steps.meta.outputs.tag }}
+          path: ${{ runner.temp }}/pkg1/
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          PRERELEASE: ${{ steps.meta.outputs.prerelease }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$RUNNER_TEMP/pkg1"/* --clobber
+          elif [ "$PRERELEASE" = "true" ]; then
+            gh release create "$TAG" "$RUNNER_TEMP/pkg1"/* \
+              --verify-tag \
+              --prerelease \
+              --title "Spot Instance Coordinator $TAG" \
+              --generate-notes
+          else
+            gh release create "$TAG" "$RUNNER_TEMP/pkg1"/* \
+              --verify-tag \
+              --latest \
+              --title "Spot Instance Coordinator $TAG" \
+              --generate-notes
+          fi
+          {
+            echo "## Release $TAG"
+            echo ""
+            echo "- Mode: $([ "$PRERELEASE" = "true" ] && echo "Pre-release" || echo "Latest")"
+            echo "- Commit: \`$GITHUB_SHA\`"
+            echo ""
+            echo '```text'
+            cat "$RUNNER_TEMP/pkg1/SHA256SUMS"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

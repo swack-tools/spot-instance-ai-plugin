@@ -1,0 +1,16 @@
+{
+  "name": "spot-instance-local",
+  "version": "1.0.0",
+  "description": "Local marketplace for the Spot Instance Coordinator multi-client MCP App plugin.",
+  "owner": {
+    "name": "swackhamer"
+  },
+  "plugins": [
+    {
+      "name": "spot-instance",
+      "source": "./plugins/spot-instance",
+      "description": "Manage GCP Spot VMs with quick launch and parallel delete, native SSH and dynamic sshd configs, live observability, and AMD64 + ARM64 deal ranking.",
+      "version": "1.0.0"
+    }
+  ]
+}

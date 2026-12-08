@@ -1,0 +1,14 @@
+{
+  "name": "spot-instance",
+  "title": "Spot Instance Coordinator",
+  "version": "1.0.0",
+  "description": "Manage GCP Spot VMs with quick launch and parallel delete, native SSH and dynamic sshd configs, live observability, and AMD64 + ARM64 deal ranking.",
+  "homepage": "https://spot.ai.swacktech.com/",
+  "repository": "https://github.com/swack-tools/spot-instance-ai-plugin",
+  "license": "Apache-2.0",
+  "clients": ["antigravity", "claude", "codex"],
+  "providers": {
+    "active": ["gcp"],
+    "planned": ["aws", "azure", "oci", "hetzner"]
+  }
+}

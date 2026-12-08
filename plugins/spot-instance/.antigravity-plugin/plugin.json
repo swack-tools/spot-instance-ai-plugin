@@ -1,0 +1,19 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "spot-instance",
+  "displayName": "Spot Instance Coordinator",
+  "version": "1.0.0",
+  "description": "Manage GCP Spot VMs with quick launch and parallel delete, native SSH and dynamic sshd configs, live observability, and AMD64 + ARM64 deal ranking.",
+  "homepage": "https://spot.ai.swacktech.com/",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Open the Spot Instance Coordinator dashboard and show active Spot VMs and native SSH commands",
+    "Find the best AMD64 and ARM64 Spot deals and launch a Spot VM with native sshd configured",
+    "Inspect live observability metrics, run an SSH probe, or configure sshd_config.d on Spot VMs"
+  ],
+  "author": {
+    "name": "swackhamer",
+    "url": "https://github.com/swack-tools"
+  },
+  "repository": "https://github.com/swack-tools/spot-instance-ai-plugin"
+}

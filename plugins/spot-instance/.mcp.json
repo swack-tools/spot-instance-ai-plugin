@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "fleet": {
+      "command": "sh",
+      "args": [
+        "-c",
+        "R=\"${CLAUDE_PLUGIN_ROOT}\"; [ -n \"$R\" ] || R=\"${CODEX_PLUGIN_ROOT}\"; [ -n \"$R\" ] || R=\"${PLUGIN_ROOT}\"; [ -n \"$R\" ] || R=\".\"; exec python3 -B \"$R/scripts/spot_mcp_server.py\""
+      ]
+    }
+  }
+}

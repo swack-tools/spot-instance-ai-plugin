@@ -1,0 +1,42 @@
+{
+  "name": "spot-instance",
+  "version": "1.0.0",
+  "description": "Manage GCP Spot VMs with quick launch and parallel delete, native SSH and dynamic sshd configs, live observability, and AMD64 + ARM64 deal ranking.",
+  "author": {
+    "name": "swackhamer",
+    "url": "https://github.com/swack-tools"
+  },
+  "homepage": "https://spot.ai.swacktech.com/",
+  "repository": "https://github.com/swack-tools/spot-instance-ai-plugin",
+  "license": "Apache-2.0",
+  "keywords": [
+    "spot",
+    "gcp",
+    "ssh",
+    "budget",
+    "mcp-app"
+  ],
+  "skills": "./skills/",
+  "hooks": "./hooks/hooks.json",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "Spot Instance Coordinator",
+    "shortDescription": "GCP Spot fleet manager, native SSH/sshd configurator, observability, and deal finder.",
+    "longDescription": "Manage GCP Spot VMs across arm64 and amd64 (x86_64) with quick launch and parallel delete, native OpenSSH sync, dynamic sshd_config.d configuration, and live Cloud Monitoring observability.",
+    "developerName": "swackhamer",
+    "category": "Developer Tools",
+    "capabilities": [
+      "Read",
+      "Write"
+    ],
+    "websiteURL": "https://spot.ai.swacktech.com/",
+    "defaultPrompt": [
+      "Open the Spot Instance Coordinator dashboard and show active Spot VMs and SSH commands.",
+      "Find the best AMD64 and ARM64 Spot VM deals and launch a Spot VM.",
+      "Configure native sshd on running Spot VMs and inspect observability metrics."
+    ],
+    "brandColor": "#0284C7",
+    "composerIcon": "./assets/icon.png",
+    "logo": "./assets/logo.png"
+  }
+}

@@ -1,0 +1,1870 @@
+[
+  {
+    "name": "spot_dashboard",
+    "description": "Open the interactive Spot Instance Coordinator UI (Live GCP by default when gcloud is configured) and return fleet, native SSH, observability, and Spot deal state.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "geo_area": {
+          "type": "string",
+          "description": "Optional geo-area filter."
+        },
+        "include_telemetry": {
+          "type": "boolean",
+          "default": false,
+          "description": "Fetch Cloud Ops telemetry inline (slower)."
+        }
+      },
+      "additionalProperties": false
+    },
+    "_meta": {
+      "ui": {
+        "resourceUri": "ui://spot-instance/dashboard.html"
+      },
+      "com.google.antigravity/ui": {
+        "entrypoints": [
+          {
+            "type": "aux_pane",
+            "title": "Spot Coordinator"
+          },
+          {
+            "type": "global",
+            "title": "Spot Coordinator"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "spot_find_deals",
+    "description": "Find and rank Spot VM deals across architectures (arm64, x86_64/amd64), 1-64+ vCPU shapes, ISA features (avx512, no_avx512, sve2), DDR4/DDR5 RAM, regions, and optional live regional quota checks.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "provider": {
+          "type": "string",
+          "enum": [
+            "gcp",
+            "macos_cloud",
+            "macos_aws",
+            "aws",
+            "azure",
+            "oci",
+            "hetzner"
+          ],
+          "default": "gcp"
+        },
+        "arch": {
+          "type": "string",
+          "enum": [
+            "all",
+            "arm64",
+            "x86_64",
+            "amd64",
+            "x86",
+            "aarch64"
+          ],
+          "default": "all"
+        },
+        "geo_area": {
+          "type": "string",
+          "default": "all"
+        },
+        "region": {
+          "type": "string"
+        },
+        "min_vcpu": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 1
+        },
+        "max_vcpu": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "min_ram_gb": {
+          "type": "number",
+          "minimum": 0.5,
+          "default": 1.0
+        },
+        "disk_gb": {
+          "type": "integer",
+          "minimum": 10,
+          "default": 20
+        },
+        "disk_type": {
+          "type": "string",
+          "enum": [
+            "hyperdisk-balanced",
+            "pd-balanced",
+            "pd-ssd",
+            "pd-standard"
+          ]
+        },
+        "series_filter": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "required_isa": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "excluded_isa": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "ram_type": {
+          "type": "string",
+          "enum": [
+            "all",
+            "ddr4",
+            "ddr5"
+          ]
+        },
+        "max_hourly_usd": {
+          "type": "number",
+          "minimum": 0.001
+        },
+        "runtime_minutes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1440,
+          "default": 60
+        },
+        "check_quotas": {
+          "type": "boolean",
+          "default": false
+        },
+        "filter_quota_exceeded": {
+          "type": "boolean",
+          "default": true
+        },
+        "sort_by": {
+          "type": "string",
+          "enum": [
+            "value",
+            "cheapest",
+            "performance"
+          ],
+          "default": "value"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "default": 20
+        },
+        "instance_requirements": {
+          "type": "object",
+          "description": "Declarative host & per-runner capacity constraints (e.g. arch='x86', required_isa=['avx512'], min_vcpu=32, min_vcpu_per_runner=8, min_ram_gb_per_runner=16).",
+          "properties": {
+            "arch": {
+              "type": "string",
+              "enum": [
+                "all",
+                "arm64",
+                "x86_64",
+                "x86",
+                "amd64",
+                "aarch64"
+              ]
+            },
+            "required_isa": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "excluded_isa": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "min_vcpu": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "max_vcpu": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "min_ram_gb": {
+              "type": "number",
+              "minimum": 0.5
+            },
+            "ram_type": {
+              "type": "string",
+              "enum": [
+                "all",
+                "ddr4",
+                "ddr5"
+              ]
+            },
+            "series_filter": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "disk_type": {
+              "type": "string",
+              "enum": [
+                "hyperdisk-balanced",
+                "pd-balanced",
+                "pd-ssd",
+                "pd-standard"
+              ]
+            },
+            "min_disk_gb": {
+              "type": "integer",
+              "minimum": 10
+            },
+            "geo_area": {
+              "type": "string"
+            },
+            "region": {
+              "type": "string"
+            },
+            "max_hourly_usd": {
+              "type": "number",
+              "minimum": 0.001
+            },
+            "sort_by": {
+              "type": "string",
+              "enum": [
+                "value",
+                "cheapest",
+                "performance"
+              ]
+            },
+            "runner_count": {
+              "oneOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "auto"
+                  ]
+                }
+              ]
+            },
+            "min_vcpu_per_runner": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "min_ram_gb_per_runner": {
+              "type": "number",
+              "minimum": 0.5
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "_meta": {
+      "ui": {
+        "resourceUri": "ui://spot-instance/dashboard.html"
+      }
+    }
+  },
+  {
+    "name": "spot_os_catalog",
+    "description": "List supported OS images, package bundles, machine series (including ISA & DDR4/DDR5), geo-areas, and multi-cloud Spot providers.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "spot_launch_instance",
+    "description": "Preview (confirm=false) or launch (confirm=true) a GCP Spot VM with native sshd setup, optional Rust build-farm toolchain provisioning, provision_script hook, SSH alias sync/verification, readiness polling, and TTL or idle watchdog.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "GCE lowercase instance name."
+        },
+        "machine_type": {
+          "type": "string",
+          "description": "Optional when instance_requirements is provided (defaults to e2-small otherwise)."
+        },
+        "region": {
+          "type": "string",
+          "default": "us-central1"
+        },
+        "zone": {
+          "type": "string"
+        },
+        "os_preset": {
+          "type": "string",
+          "enum": [
+            "cos-stable",
+            "debian-12",
+            "rocky-9",
+            "ubuntu-2204-lts",
+            "ubuntu-2404-lts"
+          ],
+          "default": "ubuntu-2404-lts"
+        },
+        "disk_gb": {
+          "type": "integer",
+          "minimum": 10,
+          "maximum": 4096,
+          "default": 20
+        },
+        "disk_type": {
+          "type": "string",
+          "enum": [
+            "hyperdisk-balanced",
+            "pd-balanced",
+            "pd-ssd",
+            "pd-standard"
+          ]
+        },
+        "package_bundles": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "base",
+              "docker-host",
+              "node-web",
+              "python-ml",
+              "rust-dev",
+              "rust-farm"
+            ]
+          }
+        },
+        "packages": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "network_tier": {
+          "type": "string",
+          "enum": [
+            "STANDARD",
+            "PREMIUM"
+          ],
+          "default": "STANDARD"
+        },
+        "access_mode": {
+          "type": "string",
+          "enum": [
+            "external",
+            "iap"
+          ],
+          "default": "external"
+        },
+        "max_runtime_minutes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 1440,
+          "default": 0
+        },
+        "idle_shutdown_minutes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "default": 30
+        },
+        "floor": {
+          "type": "boolean",
+          "default": false,
+          "description": "Mark as always-on floor host exempt from TTL, idle watchdog, and queue-scale culls."
+        },
+        "pinned": {
+          "type": "boolean",
+          "default": false,
+          "description": "Pin host in registry so idle scaling will not evict it."
+        },
+        "idle_guard_paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "idle_guard_command": {
+          "type": "string"
+        },
+        "build_farm_config": {
+          "type": "object",
+          "description": "Build-farm provisioning config (rust_toolchain, extra_toolchains, rust_components, nightly_components, rust_targets, cargo_tools, use_mold, tmpfs_build_dir, tmpfs_size_gb, tmpfs_ram_pct, install_rar, docker_images, sccache_nvme, sccache_dir, sccache_gcs_bucket, build_user)."
+        },
+        "provision_script": {
+          "type": "string",
+          "description": "Inline bash script run as the build user after base bootstrap & toolchain install, before writing .farm-ready."
+        },
+        "provision_script_path": {
+          "type": "string",
+          "description": "Local file path to a post-bootstrap provision script run as the build user."
+        },
+        "sccache_nvme": {
+          "type": "boolean",
+          "default": false,
+          "description": "Attach a Local NVMe SSD (via -lssd shape or --local-ssd=interface=NVME, with auto-deleted pd-ssd/hyperdisk scratch disk fallback), format/mount at sccache_dir every boot, configure SCCACHE_DIR/SCCACHE_CACHE_SIZE (keeping GCS L2 if set), and record in hosts.json."
+        },
+        "sccache_dir": {
+          "type": "string",
+          "default": "/mnt/sccache",
+          "description": "Mount point and SCCACHE_DIR path when sccache_nvme is enabled."
+        },
+        "sccache_nvme_size_gb": {
+          "type": "integer",
+          "minimum": 10,
+          "maximum": 4096,
+          "default": 100,
+          "description": "Fallback scratch disk size in GB when Local SSD (375 GiB) is not offered for the chosen shape/zone."
+        },
+        "install_ops_agent": {
+          "type": "boolean",
+          "default": true
+        },
+        "ops_agent_interval_seconds": {
+          "type": "integer",
+          "minimum": 10,
+          "maximum": 300,
+          "default": 120,
+          "description": "Ops Agent hostmetrics collection interval in seconds (default 120s to minimize Monitoring ingestion volume)."
+        },
+        "configure_native_sshd": {
+          "type": "boolean",
+          "default": true
+        },
+        "sshd_config": {
+          "type": "object",
+          "description": "Dynamic /etc/ssh/sshd_config.d/99-spot-native.conf directives (validated with sshd -t before reload).",
+          "properties": {
+            "use_defaults": {
+              "type": "boolean",
+              "default": true
+            },
+            "pubkey_auth": {
+              "type": "boolean",
+              "default": true
+            },
+            "password_auth": {
+              "type": "boolean",
+              "default": false
+            },
+            "kbd_interactive_auth": {
+              "type": "boolean",
+              "default": false
+            },
+            "permit_root_login": {
+              "type": "string",
+              "enum": [
+                "no",
+                "prohibit-password",
+                "yes"
+              ],
+              "default": "no"
+            },
+            "allow_tcp_forwarding": {
+              "type": "boolean",
+              "default": true
+            },
+            "allow_agent_forwarding": {
+              "type": "boolean",
+              "default": false
+            },
+            "tcp_keep_alive": {
+              "type": "boolean",
+              "default": true
+            },
+            "use_dns": {
+              "type": "boolean",
+              "default": false
+            },
+            "gateway_ports": {
+              "type": "string",
+              "enum": [
+                "no",
+                "yes",
+                "clientspecified"
+              ],
+              "default": "no"
+            },
+            "client_alive_interval": {
+              "type": "integer",
+              "minimum": 5,
+              "maximum": 600,
+              "default": 30
+            },
+            "client_alive_count_max": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 30,
+              "default": 10
+            },
+            "max_sessions": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000,
+              "default": 200
+            },
+            "max_startups": {
+              "type": "string",
+              "default": "200:30:400"
+            },
+            "port": {
+              "type": "integer",
+              "minimum": 22,
+              "maximum": 65535
+            },
+            "custom_lines": {
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
+        "instance_requirements": {
+          "type": "object",
+          "description": "Declarative host & per-runner capacity constraints (e.g. arch='x86', required_isa=['avx512'], min_vcpu=32, min_vcpu_per_runner=8, min_ram_gb_per_runner=16).",
+          "properties": {
+            "arch": {
+              "type": "string",
+              "enum": [
+                "all",
+                "arm64",
+                "x86_64",
+                "x86",
+                "amd64",
+                "aarch64"
+              ]
+            },
+            "required_isa": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "excluded_isa": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "min_vcpu": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "max_vcpu": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "min_ram_gb": {
+              "type": "number",
+              "minimum": 0.5
+            },
+            "ram_type": {
+              "type": "string",
+              "enum": [
+                "all",
+                "ddr4",
+                "ddr5"
+              ]
+            },
+            "series_filter": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "disk_type": {
+              "type": "string",
+              "enum": [
+                "hyperdisk-balanced",
+                "pd-balanced",
+                "pd-ssd",
+                "pd-standard"
+              ]
+            },
+            "min_disk_gb": {
+              "type": "integer",
+              "minimum": 10
+            },
+            "geo_area": {
+              "type": "string"
+            },
+            "region": {
+              "type": "string"
+            },
+            "max_hourly_usd": {
+              "type": "number",
+              "minimum": 0.001
+            },
+            "sort_by": {
+              "type": "string",
+              "enum": [
+                "value",
+                "cheapest",
+                "performance"
+              ]
+            },
+            "runner_count": {
+              "oneOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "auto"
+                  ]
+                }
+              ]
+            },
+            "min_vcpu_per_runner": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "min_ram_gb_per_runner": {
+              "type": "number",
+              "minimum": 0.5
+            }
+          },
+          "additionalProperties": false
+        },
+        "github_runner": {
+          "type": "object",
+          "description": "Optional GitHub Actions self-hosted runner installation in cloud-init.",
+          "properties": {
+            "target": {
+              "type": "string",
+              "description": "GitHub 'owner/repo' or 'org'."
+            },
+            "url": {
+              "type": "string",
+              "description": "Optional explicit https://github.com/... URL."
+            },
+            "token_secret_name": {
+              "type": "string",
+              "description": "GCP Secret Manager secret name holding the runner registration token."
+            },
+            "registration_token": {
+              "type": "string",
+              "description": "Ephemeral registration token (redacted from previews; passed only via metadata file on confirm=true)."
+            },
+            "token_env_var": {
+              "type": "string",
+              "description": "Local environment variable name holding the registration token."
+            },
+            "runner_count": {
+              "oneOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 32
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "auto"
+                  ]
+                }
+              ]
+            },
+            "labels": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "runner_group": {
+              "type": "string"
+            },
+            "ephemeral": {
+              "type": "boolean",
+              "default": true
+            },
+            "runner_user": {
+              "type": "string",
+              "default": "runner"
+            },
+            "runner_version": {
+              "type": "string",
+              "default": "latest"
+            }
+          },
+          "additionalProperties": false
+        },
+        "service_account": {
+          "type": "string"
+        },
+        "scopes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "startup_script": {
+          "type": "string"
+        },
+        "startup_script_path": {
+          "type": "string"
+        },
+        "shutdown_script": {
+          "type": "string"
+        },
+        "shutdown_script_path": {
+          "type": "string"
+        },
+        "extra_ssh_keys": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "ssh_alias_prefix": {
+          "type": "string",
+          "default": "spot-"
+        },
+        "ssh_aliases": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Optional SSH Host aliases (defaults to ['<prefix><name>', '<name>'])."
+        },
+        "verify_ssh": {
+          "type": "boolean",
+          "default": false,
+          "description": "Sync ~/.ssh/config and verify SSH login after confirm=true launch."
+        },
+        "wait_until_ready": {
+          "type": "boolean",
+          "default": false,
+          "description": "Poll SSH and ~/.farm-ready until provisioning completes on confirm=true launch."
+        },
+        "ready_timeout_seconds": {
+          "type": "integer",
+          "minimum": 30,
+          "maximum": 1800,
+          "default": 420
+        },
+        "extra_labels": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "custom_metadata": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "check_quota": {
+          "type": "boolean",
+          "default": false
+        },
+        "project": {
+          "type": "string"
+        },
+        "confirm": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "_meta": {
+      "ui": {
+        "resourceUri": "ui://spot-instance/dashboard.html"
+      }
+    }
+  },
+  {
+    "name": "spot_instances",
+    "description": "List active Spot instances and identify which VMs are managed by this plugin.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "managed_only": {
+          "type": "boolean",
+          "default": false
+        },
+        "project": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "_meta": {
+      "ui": {
+        "resourceUri": "ui://spot-instance/dashboard.html"
+      }
+    }
+  },
+  {
+    "name": "spot_ssh_config",
+    "description": "Generate ready-to-use OpenSSH config (`Host <prefix><name> <name>`), sync all active VMs into ~/.ssh/config.d/spot-instance.conf, clean stale known_hosts entries, and optionally verify SSH connectivity.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "zone": {
+          "type": "string"
+        },
+        "host_ip": {
+          "type": "string"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "direct",
+            "iap"
+          ],
+          "default": "auto"
+        },
+        "ssh_user": {
+          "type": "string"
+        },
+        "ssh_alias_prefix": {
+          "type": "string",
+          "default": "spot-"
+        },
+        "ssh_aliases": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "identity_file": {
+          "type": "string",
+          "description": "Optional explicit SSH private key path."
+        },
+        "write_config": {
+          "type": "boolean",
+          "default": false
+        },
+        "sync_all": {
+          "type": "boolean",
+          "default": false
+        },
+        "verify_ssh": {
+          "type": "boolean",
+          "default": false
+        },
+        "project": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "_meta": {
+      "ui": {
+        "resourceUri": "ui://spot-instance/dashboard.html"
+      }
+    }
+  },
+  {
+    "name": "spot_configure_sshd",
+    "description": "Preview (confirm=false) or dynamically apply /etc/ssh/sshd_config.d/99-spot-native.conf and authorized_keys across running Spot VMs (validated with sshd -t before reload) and sync ~/.ssh/config.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "targets": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1
+            }
+          ],
+          "default": "all"
+        },
+        "zone": {
+          "type": "string"
+        },
+        "ssh_user": {
+          "type": "string"
+        },
+        "sshd_config": {
+          "type": "object",
+          "description": "Dynamic /etc/ssh/sshd_config.d/99-spot-native.conf directives (validated with sshd -t before reload).",
+          "properties": {
+            "use_defaults": {
+              "type": "boolean",
+              "default": true
+            },
+            "pubkey_auth": {
+              "type": "boolean",
+              "default": true
+            },
+            "password_auth": {
+              "type": "boolean",
+              "default": false
+            },
+            "kbd_interactive_auth": {
+              "type": "boolean",
+              "default": false
+            },
+            "permit_root_login": {
+              "type": "string",
+              "enum": [
+                "no",
+                "prohibit-password",
+                "yes"
+              ],
+              "default": "no"
+            },
+            "allow_tcp_forwarding": {
+              "type": "boolean",
+              "default": true
+            },
+            "allow_agent_forwarding": {
+              "type": "boolean",
+              "default": false
+            },
+            "tcp_keep_alive": {
+              "type": "boolean",
+              "default": true
+            },
+            "use_dns": {
+              "type": "boolean",
+              "default": false
+            },
+            "gateway_ports": {
+              "type": "string",
+              "enum": [
+                "no",
+                "yes",
+                "clientspecified"
+              ],
+              "default": "no"
+            },
+            "client_alive_interval": {
+              "type": "integer",
+              "minimum": 5,
+              "maximum": 600,
+              "default": 30
+            },
+            "client_alive_count_max": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 30,
+              "default": 10
+            },
+            "max_sessions": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000,
+              "default": 200
+            },
+            "max_startups": {
+              "type": "string",
+              "default": "200:30:400"
+            },
+            "port": {
+              "type": "integer",
+              "minimum": 22,
+              "maximum": 65535
+            },
+            "custom_lines": {
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
+        "extra_public_keys": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "include_local_keys": {
+          "type": "boolean",
+          "default": true
+        },
+        "disable_oslogin": {
+          "type": "boolean",
+          "default": false
+        },
+        "sync_local_ssh_config": {
+          "type": "boolean",
+          "default": true
+        },
+        "project": {
+          "type": "string"
+        },
+        "confirm": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "_meta": {
+      "ui": {
+        "resourceUri": "ui://spot-instance/dashboard.html"
+      }
+    }
+  },
+  {
+    "name": "spot_ssh_exec",
+    "description": "Preview (confirm=false) or execute (confirm=true) a shell command across running Spot VMs via direct SSH (trying candidate keys) or gcloud compute ssh fallback.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "targets": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1
+            }
+          ],
+          "description": "Target VM name, list of VM names, or 'all'."
+        },
+        "command": {
+          "type": "string",
+          "description": "Shell command to run on target VM(s)."
+        },
+        "zone": {
+          "type": "string"
+        },
+        "ssh_user": {
+          "type": "string"
+        },
+        "identity_file": {
+          "type": "string"
+        },
+        "timeout_seconds": {
+          "type": "integer",
+          "minimum": 5,
+          "maximum": 600,
+          "default": 120
+        },
+        "project": {
+          "type": "string"
+        },
+        "confirm": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "required": [
+        "targets",
+        "command"
+      ],
+      "additionalProperties": false
+    },
+    "_meta": {
+      "ui": {
+        "resourceUri": "ui://spot-instance/dashboard.html"
+      }
+    }
+  },
+  {
+    "name": "spot_terminate",
+    "description": "Preview (confirm=false) or delete (confirm=true) plugin-managed, prefix-authorized, or Spot VMs in parallel (fast non-blocking REST delete by default; set wait=true for synchronous gcloud delete).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "names": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
+        },
+        "zone": {
+          "type": "string"
+        },
+        "allow_prefixes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "allow_spot": {
+          "type": "boolean",
+          "default": true
+        },
+        "wait": {
+          "type": "boolean",
+          "default": false,
+          "description": "Wait synchronously for GCE zone deletion to finish (default false initiates non-blocking GCE REST delete)."
+        },
+        "project": {
+          "type": "string"
+        },
+        "confirm": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "required": [
+        "names"
+      ],
+      "additionalProperties": false
+    },
+    "_meta": {
+      "ui": {
+        "resourceUri": "ui://spot-instance/dashboard.html"
+      }
+    }
+  },
+  {
+    "name": "spot_sweep_disks",
+    "description": "List (confirm=false) or delete (confirm=true) unattached orphan GCE disks matching plugin labels or name_prefix.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "zone": {
+          "type": "string"
+        },
+        "name_prefix": {
+          "type": "string",
+          "default": "spot-"
+        },
+        "include_all_unattached": {
+          "type": "boolean",
+          "default": false
+        },
+        "project": {
+          "type": "string"
+        },
+        "confirm": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "_meta": {
+      "ui": {
+        "resourceUri": "ui://spot-instance/dashboard.html"
+      }
+    }
+  },
+  {
+    "name": "spot_ops_telemetry",
+    "description": "Query GCP Monitoring (CPU, Load, Memory, Swap, Disk Filesystems, Disk I/O, IOPS, Network), Cloud Logging, serial bootstrap logs, or run an on-demand SSH Live Probe across running VMs.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "instance_name": {
+          "type": "string",
+          "default": "all"
+        },
+        "zone": {
+          "type": "string"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50,
+          "default": 20
+        },
+        "window_minutes": {
+          "type": "integer",
+          "minimum": 5,
+          "maximum": 360,
+          "default": 30
+        },
+        "live_probe": {
+          "type": "boolean",
+          "default": false
+        },
+        "project": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "_meta": {
+      "ui": {
+        "resourceUri": "ui://spot-instance/dashboard.html"
+      }
+    }
+  },
+  {
+    "name": "spot_budget",
+    "description": "Inspect passive Spot spend telemetry and GCP BigQuery billing breakdowns (daily/weekly/monthly statements, Google AI Ultra & rollover credit drain, and statement payment status).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "status",
+            "set_limit",
+            "set_unlimited",
+            "reset_accrued",
+            "billing_report",
+            "mark_statement_paid",
+            "mark_statement_unpaid",
+            "update_billing_settings",
+            "upsert_credit",
+            "delete_credit"
+          ],
+          "default": "status"
+        },
+        "total_budget_limit_usd": {
+          "type": "number",
+          "minimum": 0.1
+        },
+        "hourly_burn_cap_usd": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "unlimited": {
+          "type": "boolean"
+        },
+        "scope": {
+          "type": "string",
+          "enum": [
+            "all",
+            "project",
+            "compute"
+          ],
+          "default": "all"
+        },
+        "months": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 24,
+          "default": 6
+        },
+        "force_refresh": {
+          "type": "boolean",
+          "default": false
+        },
+        "project": {
+          "type": "string"
+        },
+        "invoice_month": {
+          "type": "string"
+        },
+        "paid_date": {
+          "type": "string"
+        },
+        "billing_export_table": {
+          "type": "string"
+        },
+        "billing_timezone": {
+          "type": "string"
+        },
+        "ai_ultra_enabled": {
+          "type": "boolean"
+        },
+        "ai_ultra_monthly_usd": {
+          "type": "number",
+          "minimum": 0
+        },
+        "ai_ultra_grant_day": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1,
+          "maximum": 28
+        },
+        "ai_ultra_rollover_enabled": {
+          "type": "boolean"
+        },
+        "autopay_day": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 28
+        },
+        "manual_credits": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "credit": {
+          "type": "object"
+        },
+        "credit_id": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "_meta": {
+      "ui": {
+        "resourceUri": "ui://spot-instance/dashboard.html"
+      }
+    }
+  },
+  {
+    "name": "spot_configure",
+    "description": "Configure Live GCP vs Demo Mode, default GCP project, geo-area, region, hook_mode (enforce/warn/off), and allowed_name_prefixes.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "demo_mode": {
+          "type": "boolean"
+        },
+        "gcp_project": {
+          "type": "string"
+        },
+        "default_geo_area": {
+          "type": "string"
+        },
+        "default_region": {
+          "type": "string"
+        },
+        "hook_mode": {
+          "type": "string",
+          "enum": [
+            "enforce",
+            "warn",
+            "off"
+          ]
+        },
+        "allowed_name_prefixes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "host_registry_path": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "spot_host_registry",
+    "description": "Read, synchronize (with readiness/ISA/rustc SSH probe and terminated host pruning), mark_ready, pin, unpin, floor, or unfloor the live Spot host registry (~/.spot-fleet/hosts.json).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "read",
+            "sync",
+            "mark_ready",
+            "pin",
+            "unpin",
+            "floor",
+            "unfloor"
+          ],
+          "default": "sync"
+        },
+        "name": {
+          "type": "string"
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "probe_readiness": {
+          "type": "boolean",
+          "default": true
+        },
+        "registry_path": {
+          "type": "string"
+        },
+        "project": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "_meta": {
+      "ui": {
+        "resourceUri": "ui://spot-instance/dashboard.html"
+      }
+    }
+  },
+  {
+    "name": "spot_scale_queue",
+    "description": "Evaluate queue depth, active scheduler tokens, and idle minutes to scale Spot capacity up or down while protecting floor, pinned, and busy hosts.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "queued_jobs": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0
+        },
+        "active_tokens": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0
+        },
+        "idle_minutes": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0
+        },
+        "arch": {
+          "type": "string",
+          "enum": [
+            "arm64",
+            "x86_64",
+            "all"
+          ],
+          "default": "arm64"
+        },
+        "min_hosts": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0
+        },
+        "max_hosts": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 8
+        },
+        "scale_up_threshold": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 1
+        },
+        "scale_down_idle_minutes": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 30
+        },
+        "machine_type": {
+          "type": "string"
+        },
+        "region": {
+          "type": "string",
+          "default": "us-central1"
+        },
+        "instance_requirements": {
+          "type": "object",
+          "description": "Declarative host & per-runner capacity constraints (e.g. arch='x86', required_isa=['avx512'], min_vcpu=32, min_vcpu_per_runner=8, min_ram_gb_per_runner=16).",
+          "properties": {
+            "arch": {
+              "type": "string",
+              "enum": [
+                "all",
+                "arm64",
+                "x86_64",
+                "x86",
+                "amd64",
+                "aarch64"
+              ]
+            },
+            "required_isa": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "excluded_isa": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "min_vcpu": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "max_vcpu": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "min_ram_gb": {
+              "type": "number",
+              "minimum": 0.5
+            },
+            "ram_type": {
+              "type": "string",
+              "enum": [
+                "all",
+                "ddr4",
+                "ddr5"
+              ]
+            },
+            "series_filter": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "disk_type": {
+              "type": "string",
+              "enum": [
+                "hyperdisk-balanced",
+                "pd-balanced",
+                "pd-ssd",
+                "pd-standard"
+              ]
+            },
+            "min_disk_gb": {
+              "type": "integer",
+              "minimum": 10
+            },
+            "geo_area": {
+              "type": "string"
+            },
+            "region": {
+              "type": "string"
+            },
+            "max_hourly_usd": {
+              "type": "number",
+              "minimum": 0.001
+            },
+            "sort_by": {
+              "type": "string",
+              "enum": [
+                "value",
+                "cheapest",
+                "performance"
+              ]
+            },
+            "runner_count": {
+              "oneOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "auto"
+                  ]
+                }
+              ]
+            },
+            "min_vcpu_per_runner": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "min_ram_gb_per_runner": {
+              "type": "number",
+              "minimum": 0.5
+            }
+          },
+          "additionalProperties": false
+        },
+        "github_runner": {
+          "type": "object",
+          "description": "Optional GitHub Actions self-hosted runner installation in cloud-init.",
+          "properties": {
+            "target": {
+              "type": "string",
+              "description": "GitHub 'owner/repo' or 'org'."
+            },
+            "url": {
+              "type": "string",
+              "description": "Optional explicit https://github.com/... URL."
+            },
+            "token_secret_name": {
+              "type": "string",
+              "description": "GCP Secret Manager secret name holding the runner registration token."
+            },
+            "registration_token": {
+              "type": "string",
+              "description": "Ephemeral registration token (redacted from previews; passed only via metadata file on confirm=true)."
+            },
+            "token_env_var": {
+              "type": "string",
+              "description": "Local environment variable name holding the registration token."
+            },
+            "runner_count": {
+              "oneOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 32
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "auto"
+                  ]
+                }
+              ]
+            },
+            "labels": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "runner_group": {
+              "type": "string"
+            },
+            "ephemeral": {
+              "type": "boolean",
+              "default": true
+            },
+            "runner_user": {
+              "type": "string",
+              "default": "runner"
+            },
+            "runner_version": {
+              "type": "string",
+              "default": "latest"
+            }
+          },
+          "additionalProperties": false
+        },
+        "sccache_nvme": {
+          "type": "boolean",
+          "default": false
+        },
+        "sccache_dir": {
+          "type": "string",
+          "default": "/mnt/sccache"
+        },
+        "sccache_nvme_size_gb": {
+          "type": "integer",
+          "minimum": 10,
+          "maximum": 4096,
+          "default": 100
+        },
+        "build_farm_config": {
+          "type": "object"
+        },
+        "provision_script": {
+          "type": "string"
+        },
+        "provision_script_path": {
+          "type": "string"
+        },
+        "ssh_aliases": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "floor": {
+          "type": "boolean",
+          "default": false
+        },
+        "registry_path": {
+          "type": "string"
+        },
+        "project": {
+          "type": "string"
+        },
+        "confirm": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "_meta": {
+      "ui": {
+        "resourceUri": "ui://spot-instance/dashboard.html"
+      }
+    }
+  },
+  {
+    "name": "spot_install_ops_agent",
+    "description": "Preview (confirm=false) or install/configure google-cloud-ops-agent (120s hostmetrics by default) in parallel over SSH on running Spot VMs after checking scopes and IAM.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "targets": {
+          "oneOf": [
+            {
+              "type": "string",
+              "enum": [
+                "all"
+              ]
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1
+            }
+          ],
+          "default": "all"
+        },
+        "zone": {
+          "type": "string"
+        },
+        "project": {
+          "type": "string"
+        },
+        "collection_interval_seconds": {
+          "type": "integer",
+          "minimum": 10,
+          "maximum": 300,
+          "default": 120
+        },
+        "ssh_user": {
+          "type": "string"
+        },
+        "confirm": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "_meta": {
+      "ui": {
+        "resourceUri": "ui://spot-instance/dashboard.html"
+      }
+    }
+  },
+  {
+    "name": "spot_launch_farm_pair",
+    "description": "Preview (confirm=false) or concurrently launch (confirm=true) a matched ARM64 + x86_64 Spot build-farm pair with shared toolchain, NVMe sccache, SSH aliases, and readiness gating.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "arm_config": {
+          "type": "object",
+          "description": "Optional per-host overrides for the ARM64 VM (name, machine_type, region, zone, floor, etc.)."
+        },
+        "x86_config": {
+          "type": "object",
+          "description": "Optional per-host overrides for the x86_64 VM (name, machine_type, region, zone, floor, etc.)."
+        },
+        "region": {
+          "type": "string",
+          "default": "us-central1"
+        },
+        "build_farm_config": {
+          "type": "object"
+        },
+        "provision_script": {
+          "type": "string"
+        },
+        "provision_script_path": {
+          "type": "string"
+        },
+        "package_bundles": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "base",
+              "docker-host",
+              "node-web",
+              "python-ml",
+              "rust-dev",
+              "rust-farm"
+            ]
+          },
+          "default": [
+            "rust-farm"
+          ]
+        },
+        "install_ops_agent": {
+          "type": "boolean",
+          "default": true
+        },
+        "sccache_nvme": {
+          "type": "boolean",
+          "default": true
+        },
+        "verify_ssh": {
+          "type": "boolean",
+          "default": true
+        },
+        "wait_until_ready": {
+          "type": "boolean",
+          "default": true
+        },
+        "ready_timeout_seconds": {
+          "type": "integer",
+          "minimum": 30,
+          "maximum": 1800,
+          "default": 420
+        },
+        "max_runtime_minutes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1440,
+          "default": 0
+        },
+        "idle_shutdown_minutes": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 30
+        },
+        "floor": {
+          "type": "boolean",
+          "default": false
+        },
+        "project": {
+          "type": "string"
+        },
+        "confirm": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "_meta": {
+      "ui": {
+        "resourceUri": "ui://spot-instance/dashboard.html"
+      }
+    }
+  }
+]

@@ -1,0 +1,90 @@
+name: Checks
+
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Check repository hygiene
+        run: python3 -B scripts/check_hygiene.py
+
+      - name: Install Vale and lint documentation (Google style)
+        env:
+          VALE_VERSION: 3.30.0
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          arch="$(uname -m)"
+          case "$arch" in
+            x86_64|amd64) vale_arch="Linux_64-bit" ;;
+            aarch64|arm64) vale_arch="Linux_arm64" ;;
+            *) echo "Unsupported architecture: $arch" >&2; exit 1 ;;
+          esac
+          curl -fsSL "https://github.com/errata-ai/vale/releases/download/v${VALE_VERSION}/vale_${VALE_VERSION}_${vale_arch}.tar.gz" \
+            | tar -xz -C "$RUNNER_TEMP/bin" vale
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/bin/vale" sync
+          "$RUNNER_TEMP/bin/vale" README.md AGENTS.md CLAUDE.md SECURITY.md docs/*.md \
+            plugins/spot-instance/README.md \
+            plugins/spot-instance/rules/AGENTS.md \
+            plugins/spot-instance/commands/*.md \
+            plugins/spot-instance/skills/*/SKILL.md \
+            plugins/spot-instance/agents/*.md
+
+      - name: Build and verify Side-Pane MCP App UI
+        run: |
+          cd ui
+          npm ci
+          node build.mjs
+          git diff --exit-code ../plugins/spot-instance/assets/dashboard.html
+
+      - name: Build and validate static documentation site
+        run: |
+          python3 -B site/build.py "$RUNNER_TEMP/spot-site"
+          python3 -B site/check.py "$RUNNER_TEMP/spot-site"
+          node --check site/assets/site.js
+
+      - name: Validate plugin contract and run unit tests
+        run: |
+          python3 -B scripts/check_plugin.py
+          python3 -B -m unittest discover -s tests -v
+
+      - name: Build deterministic multi-client packages
+        run: |
+          python3 -B scripts/package_release.py "$RUNNER_TEMP/pkg1"
+          python3 -B scripts/package_release.py "$RUNNER_TEMP/pkg2"
+          diff -u "$RUNNER_TEMP/pkg1/SHA256SUMS" "$RUNNER_TEMP/pkg2/SHA256SUMS"
+          (cd "$RUNNER_TEMP/pkg1" && sha256sum -c SHA256SUMS)
+
+      - name: Validate Claude and MCPB packages
+        run: |
+          npx --yes @anthropic-ai/claude-code plugin validate --strict plugins/spot-instance
+          npx --yes @anthropic-ai/claude-code plugin validate --strict .claude-plugin/marketplace.json
+          npx --yes @anthropic-ai/mcpb@2.1.2 info "$RUNNER_TEMP/pkg1/spot-instance-claude-desktop.mcpb"
