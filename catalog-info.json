@@ -1,14 +1,100 @@
 {
-  "name": "spot-instance",
-  "title": "Spot Instance Coordinator",
-  "version": "1.0.0",
-  "description": "Manage GCP Spot VMs with quick launch and parallel delete, native SSH and dynamic sshd configs, live observability, and AMD64 + ARM64 deal ranking.",
-  "homepage": "https://spot.ai.swacktech.com/",
-  "repository": "https://github.com/swack-tools/spot-instance-ai-plugin",
-  "license": "Apache-2.0",
-  "clients": ["antigravity", "claude", "codex"],
-  "providers": {
-    "active": ["gcp"],
-    "planned": ["aws", "azure", "oci", "hetzner"]
-  }
+  "schemaVersion": 1,
+  "pluginId": "spot-instance",
+  "overview": {
+    "path": "docs/index.md",
+    "format": "markdown",
+    "mode": "lead",
+    "required": true
+  },
+  "examples": [
+    {
+      "id": "skill-spot-fleet",
+      "capability_refs": ["skill:spot-fleet"],
+      "title": "Open the Spot Instance Coordinator dashboard",
+      "input_or_trigger": "/spot-instance:deals or open the Spot Instance Coordinator dashboard to inspect active Spot VMs and SSH commands.",
+      "platform": "claude-code",
+      "prerequisites": ["Enable the Spot Instance Coordinator plugin and authenticate gcloud for Live GCP Mode (or set SPOT_DEMO_MODE=1)."],
+      "expected_behavior": "Render the 4-tab Spot Instance Coordinator MCP App (Fleet & SSH, Observability, Spot Finder, Billing) and summarize active Spot VMs.",
+      "sources": [
+        {
+          "path": "plugins/spot-instance/skills/spot-fleet/SKILL.md",
+          "format": "markdown",
+          "mode": "section",
+          "heading_path": ["Workflow"]
+        }
+      ],
+      "evidence": "documented"
+    },
+    {
+      "id": "tool-spot-dashboard",
+      "capability_refs": ["mcp_tool:spot_dashboard"],
+      "title": "Open Spot Instance Coordinator from MCP",
+      "input_or_trigger": "Show active Spot VMs, passive hourly burn, and native SSH aliases.",
+      "platform": "claude-code",
+      "prerequisites": ["Connect the fleet MCP server."],
+      "expected_behavior": "Return active Spot fleet telemetry and render ui://spot-instance/dashboard.html.",
+      "sources": [
+        {
+          "path": "docs/reference.md",
+          "format": "markdown",
+          "mode": "section",
+          "heading_path": ["MCP tools"]
+        }
+      ],
+      "evidence": "documented"
+    }
+  ],
+  "platforms": {
+    "antigravity": {
+      "status": "documented",
+      "notes": "Install from spot-instance-agy-cli.zip or swack-tools/spot-instance-ai-plugin and open Spot Instance Coordinator in the side pane.",
+      "sources": [
+        {
+          "path": "docs/usage.md",
+          "format": "markdown",
+          "mode": "section",
+          "heading_path": ["Client usage"]
+        }
+      ]
+    },
+    "claude-code": {
+      "status": "documented",
+      "notes": "Install from swack-tools/ai-plugin-marketplace and invoke /spot-instance:deals, /spot-instance:launch, /spot-instance:ssh, /spot-instance:ops, /spot-instance:budget, or /spot-instance:install-monitoring.",
+      "sources": [
+        {
+          "path": "docs/usage.md",
+          "format": "markdown",
+          "mode": "section",
+          "heading_path": ["Client usage"]
+        }
+      ]
+    },
+    "codex": {
+      "status": "documented",
+      "notes": "Install from swack-tools/ai-plugin-marketplace and invoke $spot-fleet or $spot-deals in chat.",
+      "sources": [
+        {
+          "path": "docs/usage.md",
+          "format": "markdown",
+          "mode": "section",
+          "heading_path": ["Client usage"]
+        }
+      ]
+    }
+  },
+  "mcpServers": {
+    "fleet": {
+      "description": "Local stdio MCP server providing 17 GCP Spot VM tools and the interactive 4-tab Spot Instance Coordinator MCP App.",
+      "sources": [
+        {
+          "path": "docs/reference.md",
+          "format": "markdown",
+          "mode": "section",
+          "heading_path": ["MCP tools"]
+        }
+      ]
+    }
+  },
+  "changelog": null
 }
