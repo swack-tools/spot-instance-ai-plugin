@@ -34,11 +34,11 @@ class StartupHooks(unittest.TestCase):
                 self.assertEqual(spot_gcp._boot_hook("sample-project", "other"), "")
 
     def test_gate(self):
-        for code, expected in [("false", 1), ("true", 0), ("cat <<'END'\nSPOT_PRE_READY_EOF\nEND", 0)]:
+        for code, expected in [("false", 1), ("true", 0), ("read -r unused || :\nfalse", 1), ("cat <<'END'\nSPOT_PRE_READY_EOF\nEND", 0)]:
             script = spot_gcp.build_startup_script(
                 build_farm_config={"tmpfs_build_dir": "/mnt/build"}, pre_ready_script=code
             )
-            begin = script.index("bash -se <<'SPOT_PRE_READY_EOF")
+            begin = script.index("bash -e /dev/fd/3 </dev/null 3<<'SPOT_PRE_READY_EOF")
             self.assertLess(script.index("mount -t tmpfs"), begin)
             self.assertLess(begin, script.index('> "$BUILD_HOME/.farm-ready"'))
             end = script.index("\nSPOT_PRE_READY_EOF", begin + len(script[begin:].splitlines()[0]) + len(code))

@@ -3376,7 +3376,7 @@ def build_startup_script(
         while delimiter in pre_ready_script.splitlines():
             delimiter += "_"
         lines.extend([
-            f"bash -se <<'{delimiter}' || {{ logger -t spot-bootstrap PRE_READY_FAILED; exit 1; }}",
+            f"bash -e /dev/fd/3 </dev/null 3<<'{delimiter}' || {{ logger -t spot-bootstrap PRE_READY_FAILED; exit 1; }}",
             pre_ready_script.rstrip("\n"),
             delimiter,
         ])
