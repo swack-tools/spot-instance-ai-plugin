@@ -5324,10 +5324,10 @@ def _wait_for_rest_operation(
     *,
     timeout_seconds: int = 60,
     poll_interval_seconds: float = 2.0,
-) -> tuple[bool, str | None]:
-    """Poll a GCE zone operation until DONE or timeout; returns (done, error_or_none)."""
+) -> tuple[str, str | None]:
+    """Poll a GCE zone operation until DONE or timeout; returns ('done'|'failed'|'pending', error_or_none)."""
     if not op_name:
-        return True, None
+        return "done", None
     q_proj = urllib.parse.quote(proj, safe="")
     q_zone = urllib.parse.quote(zone, safe="")
     q_op = urllib.parse.quote(op_name, safe="")
@@ -5342,21 +5342,21 @@ def _wait_for_rest_operation(
             )
             if isinstance(op, dict) and op.get("status") == "DONE":
                 if op.get("error"):
-                    return False, f"zone operation {op_name} failed: {op['error']}"
-                return True, None
+                    return "failed", f"zone operation {op_name} failed: {op['error']}"
+                return "done", None
         except RuntimeError as exc:
             if "(404)" in str(exc):
-                return True, None
+                return "done", None
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                return False, f"zone operation {op_name} wait error: {exc}"
+                return "pending", f"zone operation {op_name} wait error: {exc}"
         except Exception as exc:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                return False, f"zone operation {op_name} wait error: {exc}"
+                return "pending", f"zone operation {op_name} wait error: {exc}"
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            return False, f"zone operation {op_name} timed out after {timeout_seconds}s"
+            return "pending", f"zone operation {op_name} timed out after {timeout_seconds}s"
         time.sleep(min(float(poll_interval_seconds), max(0.05, remaining)))
 
 
@@ -5557,14 +5557,37 @@ def terminate_gcp_spot_instances(
 
     ledger = load_ledger()
     deleted: list[dict[str, Any]] = []
-    pending_ops: list[tuple[str, str]] = []
+    pending_deletions: list[dict[str, Any]] = []
     errors: list[str] = []
-    for t, res, op_name in results:
+
+    ops_to_wait: list[tuple[str, str, str]] = [
+        (t["name"], t["zone"], op_name)
+        for t, res, op_name in results
+        if res.returncode == 0 and op_name
+    ]
+    op_outcomes: dict[str, tuple[str, str | None]] = {}
+    if deregister_github_runners and use_rest and ops_to_wait:
+        with ThreadPoolExecutor(max_workers=min(8, len(ops_to_wait))) as pool:
+            op_outcomes = dict(
+                pool.map(
+                    lambda triple: (triple[0], _wait_for_rest_operation(proj, triple[1], triple[2])),
+                    ops_to_wait,
+                )
+            )
+
+    for t, res, _op_name in results:
         if res.returncode != 0:
             errors.append(f"{t['name']}: {res.stderr.strip() or res.stdout.strip()}")
             continue
-        if op_name:
-            pending_ops.append((t["zone"], op_name))
+        op_state, op_err = op_outcomes.get(t["name"], ("done", None))
+        if op_state == "failed":
+            errors.append(f"{t['name']}: {op_err}")
+            continue
+        if op_state == "pending":
+            pending_deletions.append({"name": t["name"], "zone": t["zone"], "ip": t.get("ip", "")})
+            if gh_cleanup is not None and op_err:
+                gh_cleanup["errors"].append(op_err)
+            continue
         entry = ledger.get("instances", {}).get(t["name"])
         settled_usd = 0.0
         if isinstance(entry, dict):
@@ -5584,7 +5607,8 @@ def terminate_gcp_spot_instances(
             entry["settled_usd"] = settled_usd
         deleted.append({"name": t["name"], "zone": t["zone"], "ip": t.get("ip", ""), "settled_usd": settled_usd})
 
-    save_ledger(ledger)
+    if deleted:
+        save_ledger(ledger)
     cleanup_names = [d["name"] for d in deleted] + already_gone
     if cleanup_names:
         with _FLEET_VM_LOCK:
@@ -5604,35 +5628,31 @@ def terminate_gcp_spot_instances(
     if errors:
         raise RuntimeError(f"Failed to delete {len(errors)} instance(s): {'; '.join(errors)}")
 
-    waited_for_ops = False
+    waited_for_ops = bool(ops_to_wait) and not pending_deletions
     if deregister_github_runners and gh_cleanup is not None:
-        if use_rest and pending_ops:
-            with ThreadPoolExecutor(max_workers=min(8, len(pending_ops))) as pool:
-                op_outcomes = list(pool.map(lambda pair: _wait_for_rest_operation(proj, pair[0], pair[1]), pending_ops))
-            for _ok, op_err in op_outcomes:
-                if op_err:
-                    gh_cleanup["errors"].append(op_err)
-            waited_for_ops = True
-
-        post_cleanup = _deregister_github_runners_for_vms(
-            vm_names=cleanup_names,
-            github_org=eff_gh_org,
-            drain_timeout_seconds=15 if use_rest else 0,
-            force_deregister_busy=force_deregister_busy,
-            dry_run=False,
-            exclude_vm_names=other_live_vms | preserved_set,
-        )
-        _merge_gh_cleanup(gh_cleanup, post_cleanup, preserved_busy_vms=preserved_busy_vms)
+        sweep_names = cleanup_names + [p["name"] for p in pending_deletions]
+        if sweep_names:
+            post_cleanup = _deregister_github_runners_for_vms(
+                vm_names=sweep_names,
+                github_org=eff_gh_org,
+                drain_timeout_seconds=15 if use_rest else 0,
+                force_deregister_busy=force_deregister_busy,
+                dry_run=False,
+                exclude_vm_names=other_live_vms | preserved_set,
+            )
+            _merge_gh_cleanup(gh_cleanup, post_cleanup, preserved_busy_vms=preserved_busy_vms)
 
     result: dict[str, Any] = {
-        "status": "terminated",
+        "status": "pending" if pending_deletions else "terminated",
         "confirm": True,
-        "async": use_rest and not waited_for_ops,
+        "async": (use_rest and not waited_for_ops) or bool(pending_deletions),
         "project": proj,
         "deleted": deleted,
         "already_gone": already_gone,
         "budget": summarize_budget(ledger),
     }
+    if pending_deletions:
+        result["pending_deletions"] = pending_deletions
     if gh_cleanup is not None:
         result["skipped_busy_vms"] = preserved_busy_vms
         result["github_runner_cleanup"] = gh_cleanup

@@ -347,7 +347,7 @@ class GithubRunnerDrainTests(TestCase):
 
         def fake_wait(proj, zone, op_name, **_kwargs):
             events.append(f"wait:{op_name}")
-            return True, None
+            return "done", None
 
         def fake_run_cmd(argv, timeout=120):
             if argv[:2] == ["gh", "api"] and "-X" not in argv:
@@ -388,6 +388,87 @@ class GithubRunnerDrainTests(TestCase):
         self.assertEqual(cleanup["deregistered"], ["spot-ci-5-1"])
         self.assertEqual(cleanup["matched"][0]["status"], "offline")
         self.assertFalse(cleanup["matched"][0]["busy"])
+
+    def test_rest_operation_failure_propagates_error_without_marking_deleted(self):
+        empty_json = json.dumps([{"runners": []}])
+        with (
+            mock.patch.object(spot_gcp, "resolve_gcp_project", return_value="demo-project"),
+            mock.patch.object(spot_gcp, "list_gcp_instances", return_value=self._sample_live(["spot-ci-5"])),
+            mock.patch.object(
+                spot_gcp,
+                "_delete_instance_via_rest",
+                return_value={"name": "op-fail", "status": "RUNNING"},
+            ),
+            mock.patch.object(
+                spot_gcp,
+                "_wait_for_rest_operation",
+                return_value=("failed", "zone operation op-fail failed: quota"),
+            ),
+            mock.patch.object(spot_gcp, "load_ledger", return_value={"instances": {}, "accrued_spend_usd": 0.0}),
+            mock.patch.object(spot_gcp, "save_ledger") as save_mock,
+            mock.patch.object(spot_gcp, "update_host_registry_entry") as reg_mock,
+            mock.patch.object(spot_gcp, "_prune_ssh_config_aliases") as ssh_mock,
+            mock.patch.object(spot_gcp, "cleanup_ssh_known_hosts"),
+            mock.patch.object(
+                spot_gcp,
+                "_run_cmd",
+                return_value=subprocess.CompletedProcess(["gh"], 0, stdout=empty_json, stderr=""),
+            ),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "op-fail failed"):
+                spot_gcp.terminate_gcp_spot_instances(
+                    names=["spot-ci-5"],
+                    deregister_github_runners=True,
+                    github_org="example-org",
+                    confirm=True,
+                )
+
+        self.assertEqual(save_mock.call_count, 0)
+        self.assertEqual(reg_mock.call_count, 0)
+        self.assertEqual(ssh_mock.call_count, 0)
+
+    def test_rest_operation_timeout_preserves_pending_async_result(self):
+        empty_json = json.dumps([{"runners": []}])
+        with (
+            mock.patch.object(spot_gcp, "resolve_gcp_project", return_value="demo-project"),
+            mock.patch.object(spot_gcp, "list_gcp_instances", return_value=self._sample_live(["spot-ci-5"])),
+            mock.patch.object(
+                spot_gcp,
+                "_delete_instance_via_rest",
+                return_value={"name": "op-slow", "status": "RUNNING"},
+            ),
+            mock.patch.object(
+                spot_gcp,
+                "_wait_for_rest_operation",
+                return_value=("pending", "zone operation op-slow timed out after 60s"),
+            ),
+            mock.patch.object(spot_gcp, "load_ledger", return_value={"instances": {}, "accrued_spend_usd": 0.0}),
+            mock.patch.object(spot_gcp, "save_ledger") as save_mock,
+            mock.patch.object(spot_gcp, "update_host_registry_entry") as reg_mock,
+            mock.patch.object(spot_gcp, "_prune_ssh_config_aliases") as ssh_mock,
+            mock.patch.object(spot_gcp, "cleanup_ssh_known_hosts"),
+            mock.patch.object(spot_gcp, "summarize_budget", return_value={}),
+            mock.patch.object(
+                spot_gcp,
+                "_run_cmd",
+                return_value=subprocess.CompletedProcess(["gh"], 0, stdout=empty_json, stderr=""),
+            ),
+        ):
+            res = spot_gcp.terminate_gcp_spot_instances(
+                names=["spot-ci-5"],
+                deregister_github_runners=True,
+                github_org="example-org",
+                confirm=True,
+            )
+
+        self.assertEqual(res["status"], "pending")
+        self.assertTrue(res["async"])
+        self.assertEqual(res["deleted"], [])
+        self.assertEqual(res["pending_deletions"], [{"name": "spot-ci-5", "zone": "us-central1-a", "ip": "34.1.2.3"}])
+        self.assertIn("timed out after 60s", res["github_runner_cleanup"]["errors"][0])
+        self.assertEqual(save_mock.call_count, 0)
+        self.assertEqual(reg_mock.call_count, 0)
+        self.assertEqual(ssh_mock.call_count, 0)
 
     def test_missing_id_and_cli_missing_or_timeout_do_not_crash_vm_delete(self):
         missing_id_json = json.dumps(
