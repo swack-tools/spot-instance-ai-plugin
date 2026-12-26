@@ -1165,7 +1165,7 @@
         "force_deregister_busy": {
           "type": "boolean",
           "default": false,
-          "description": "Also deregister matched runners that remain busy after draining."
+          "description": "Also deregister matched runners and delete VMs that remain busy after draining."
         },
         "confirm": {
           "type": "boolean",

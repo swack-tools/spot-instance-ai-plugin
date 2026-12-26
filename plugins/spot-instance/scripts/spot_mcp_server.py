@@ -21,6 +21,7 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 from spot_gcp import (  # noqa: E402
+    GITHUB_ORG_RE,
     BudgetExceededError,
     UnmanagedInstanceError,
     annotate_or_filter_deals_by_quota,
@@ -922,7 +923,7 @@ def _tool_definitions() -> list[dict[str, Any]]:
                     "deregister_github_runners": {"type": "boolean", "default": False, "description": "Also drain and deregister matching organization GitHub Actions runners before and after VM deletion."},
                     "github_org": {"type": "string", "description": "GitHub organization slug required when deregister_github_runners=true."},
                     "drain_timeout_seconds": {"type": "integer", "minimum": 0, "default": 0, "description": "Seconds to wait for busy matched online runners to become idle before deleting."},
-                    "force_deregister_busy": {"type": "boolean", "default": False, "description": "Also deregister matched runners that remain busy after draining."},
+                    "force_deregister_busy": {"type": "boolean", "default": False, "description": "Also deregister matched runners and delete VMs that remain busy after draining."},
                     "confirm": {"type": "boolean", "default": False},
                 },
                 "required": ["names"],
@@ -1376,24 +1377,66 @@ def _handle_tool_call(name: str, args: dict[str, Any]) -> dict[str, Any]:
 
     if name == "spot_terminate":
         confirm = bool(args.get("confirm", False))
+        deregister_gh = bool(args.get("deregister_github_runners", False))
+        gh_org = args.get("github_org")
         if confirm and cfg["demo_mode"]:
             raise RuntimeError("Demo Mode is active. Run spot_configure(demo_mode=false) before live termination.")
-        allow_prefixes = args.get("allow_prefixes")
-        if allow_prefixes is None and cfg.get("allowed_name_prefixes"):
-            allow_prefixes = cfg["allowed_name_prefixes"]
-        res = terminate_gcp_spot_instances(
-            names=[str(n) for n in args["names"]],
-            zone=args.get("zone"),
-            allow_prefixes=allow_prefixes,
-            allow_spot=bool(args.get("allow_spot", True)),
-            wait=bool(args.get("wait", False)),
-            project=args.get("project") or (cfg["gcp_project"] or None),
-            deregister_github_runners=bool(args.get("deregister_github_runners", False)),
-            github_org=args.get("github_org"),
-            drain_timeout_seconds=int(args.get("drain_timeout_seconds", 0)),
-            force_deregister_busy=bool(args.get("force_deregister_busy", False)),
-            confirm=confirm,
-        )
+        if cfg["demo_mode"]:
+            eff_org = (str(gh_org or "")).strip()
+            if deregister_gh and (not eff_org or not GITHUB_ORG_RE.match(eff_org)):
+                raise ValueError(
+                    "github_org is required and must be a valid GitHub organization slug when deregister_github_runners=True"
+                    if not eff_org
+                    else f"Invalid GitHub organization name: '{eff_org}'"
+                )
+            demo_by_name = {vm["name"]: vm for vm in _demo_instances()}
+            targets = []
+            already_gone = []
+            for raw_name in args["names"]:
+                nm = str(raw_name)
+                vm = demo_by_name.get(nm)
+                if vm:
+                    targets.append({"name": vm["name"], "zone": vm["zone"], "ip": vm.get("external_ip", "")})
+                else:
+                    already_gone.append(nm)
+            res: dict[str, Any] = {
+                "status": "dry_run",
+                "confirm": False,
+                "project": "demo-project",
+                "targets": targets,
+                "already_gone": already_gone,
+                "message": "Demo Mode preview: pass confirm=true after disabling Demo Mode to delete Spot instances.",
+            }
+            if deregister_gh:
+                res["github_runner_cleanup"] = {
+                    "org": eff_org,
+                    "dry_run": True,
+                    "matched": [
+                        {"id": 100 + idx, "name": f"{t['name']}-1", "status": "online", "busy": False, "vm": t["name"]}
+                        for idx, t in enumerate(targets, start=1)
+                    ],
+                    "deregistered": [],
+                    "skipped_busy": [],
+                    "skipped_busy_vms": [],
+                    "errors": [],
+                }
+        else:
+            allow_prefixes = args.get("allow_prefixes")
+            if allow_prefixes is None and cfg.get("allowed_name_prefixes"):
+                allow_prefixes = cfg["allowed_name_prefixes"]
+            res = terminate_gcp_spot_instances(
+                names=[str(n) for n in args["names"]],
+                zone=args.get("zone"),
+                allow_prefixes=allow_prefixes,
+                allow_spot=bool(args.get("allow_spot", True)),
+                wait=bool(args.get("wait", False)),
+                project=args.get("project") or (cfg["gcp_project"] or None),
+                deregister_github_runners=deregister_gh,
+                github_org=gh_org,
+                drain_timeout_seconds=int(args.get("drain_timeout_seconds", 0)),
+                force_deregister_busy=bool(args.get("force_deregister_busy", False)),
+                confirm=confirm,
+            )
         return {"content": [{"type": "text", "text": json.dumps(res, indent=2)}], "structuredContent": res}
 
     if name == "spot_sweep_disks":

@@ -17,7 +17,7 @@
         <tr><td><code>spot_ssh_config</code></td><td>Optional config write</td><td>Generate <code>Host &lt;prefix&gt;&lt;name&gt; &lt;name&gt;</code> OpenSSH configs, clean stale <code>known_hosts</code>, and test SSH.</td></tr>
         <tr><td><code>spot_configure_sshd</code></td><td><code>confirm: true</code></td><td>Preview or apply <code>/etc/ssh/sshd_config.d/99-spot-native.conf</code> and pubkeys with <code>sshd -t</code> validation.</td></tr>
         <tr><td><code>spot_ssh_exec</code></td><td><code>confirm: true</code></td><td>Preview or run commands across running Spot VMs over SSH or <code>gcloud compute ssh</code>.</td></tr>
-        <tr><td><code>spot_terminate</code></td><td><code>confirm: true</code></td><td>Preview or delete managed, prefix-authorized, or Spot VMs in parallel with <code>--delete-disks=all</code>.</td></tr>
+        <tr><td><code>spot_terminate</code></td><td><code>confirm: true</code></td><td>Preview or delete managed, prefix-authorized, or Spot VMs in parallel with optional GitHub runner drain and deregistration.</td></tr>
         <tr><td><code>spot_sweep_disks</code></td><td><code>confirm: true</code></td><td>List or delete unattached orphan GCE disks.</td></tr>
         <tr><td><code>spot_ops_telemetry</code></td><td>Read-only</td><td>Query 120s Ops Agent metrics (CPU, Load, Memory, Swap, Disk, IOPS, Network), Logging, serial logs, or SSH live probe.</td></tr>
         <tr><td><code>spot_install_ops_agent</code></td><td><code>confirm: true</code></td><td>Preview or install <code>google-cloud-ops-agent</code> (120s <code>hostmetrics</code>) in parallel over SSH.</td></tr>
