@@ -909,7 +909,7 @@ def _tool_definitions() -> list[dict[str, Any]]:
         },
         {
             "name": "spot_terminate",
-            "description": "Preview (confirm=false) or delete (confirm=true) plugin-managed, prefix-authorized, or Spot VMs in parallel (fast non-blocking REST delete by default; set wait=true for synchronous gcloud delete).",
+            "description": "Preview (confirm=false) or delete (confirm=true) plugin-managed, prefix-authorized, or Spot VMs in parallel, with optional graceful GitHub Actions runner draining and deregistration.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -919,6 +919,10 @@ def _tool_definitions() -> list[dict[str, Any]]:
                     "allow_spot": {"type": "boolean", "default": True},
                     "wait": {"type": "boolean", "default": False, "description": "Wait synchronously for GCE zone deletion to finish (default false initiates non-blocking GCE REST delete)."},
                     "project": {"type": "string"},
+                    "deregister_github_runners": {"type": "boolean", "default": False, "description": "Also drain and deregister matching organization GitHub Actions runners before and after VM deletion."},
+                    "github_org": {"type": "string", "description": "GitHub organization slug required when deregister_github_runners=true."},
+                    "drain_timeout_seconds": {"type": "integer", "minimum": 0, "default": 0, "description": "Seconds to wait for busy matched online runners to become idle before deleting."},
+                    "force_deregister_busy": {"type": "boolean", "default": False, "description": "Also deregister matched runners that remain busy after draining."},
                     "confirm": {"type": "boolean", "default": False},
                 },
                 "required": ["names"],
@@ -1384,6 +1388,10 @@ def _handle_tool_call(name: str, args: dict[str, Any]) -> dict[str, Any]:
             allow_spot=bool(args.get("allow_spot", True)),
             wait=bool(args.get("wait", False)),
             project=args.get("project") or (cfg["gcp_project"] or None),
+            deregister_github_runners=bool(args.get("deregister_github_runners", False)),
+            github_org=args.get("github_org"),
+            drain_timeout_seconds=int(args.get("drain_timeout_seconds", 0)),
+            force_deregister_busy=bool(args.get("force_deregister_busy", False)),
             confirm=confirm,
         )
         return {"content": [{"type": "text", "text": json.dumps(res, indent=2)}], "structuredContent": res}

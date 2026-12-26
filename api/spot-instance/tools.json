@@ -1115,7 +1115,7 @@
   },
   {
     "name": "spot_terminate",
-    "description": "Preview (confirm=false) or delete (confirm=true) plugin-managed, prefix-authorized, or Spot VMs in parallel (fast non-blocking REST delete by default; set wait=true for synchronous gcloud delete).",
+    "description": "Preview (confirm=false) or delete (confirm=true) plugin-managed, prefix-authorized, or Spot VMs in parallel, with optional graceful GitHub Actions runner draining and deregistration.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1146,6 +1146,26 @@
         },
         "project": {
           "type": "string"
+        },
+        "deregister_github_runners": {
+          "type": "boolean",
+          "default": false,
+          "description": "Also drain and deregister matching organization GitHub Actions runners before and after VM deletion."
+        },
+        "github_org": {
+          "type": "string",
+          "description": "GitHub organization slug required when deregister_github_runners=true."
+        },
+        "drain_timeout_seconds": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0,
+          "description": "Seconds to wait for busy matched online runners to become idle before deleting."
+        },
+        "force_deregister_busy": {
+          "type": "boolean",
+          "default": false,
+          "description": "Also deregister matched runners that remain busy after draining."
         },
         "confirm": {
           "type": "boolean",
