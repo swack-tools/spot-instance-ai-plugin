@@ -4,7 +4,7 @@ import {
   applyHostStyleVariables,
 } from '@modelcontextprotocol/ext-apps';
 
-const app = new App({ name: 'Spot Instance Coordinator', version: '1.0.0' }, {});
+const app = new App({ name: 'Spot Instance Coordinator', version: '1.0.1' }, {});
 
 let state = null;
 let activeTab = 'fleet'; // 'fleet' | 'ops' | 'finder' | 'billing'

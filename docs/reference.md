@@ -7,7 +7,7 @@
 | `spot_dashboard` | Open the 4-tab MCP App (`Fleet & SSH`, `Observability`, `Spot Finder`, `Billing`) | No |
 | `spot_find_deals` | Rank Spot VM deals (1–64+ vCPU, AMD64/ARM64, ISA, DDR4/DDR5, quotas) | No |
 | `spot_os_catalog` | List OS presets, package bundles, series, and providers | No |
-| `spot_launch_instance` | Preview or launch a GCP Spot VM (requirements auto-pick, `build_farm_config` toolchains, `provision_script`, `floor` pinning, native `sshd` + `limits.d`, `sccache_nvme`, SSH verification) | With `confirm: true` |
+| `spot_launch_instance` | Preview or launch a GCP Spot VM (requirements auto-pick, `build_farm_config` toolchains, pre-readiness boot hooks via `has_pre_ready_script`, `provision_script`, `floor` pinning, native `sshd` + `limits.d`, `sccache_nvme`, SSH verification) | With `confirm: true` |
 | `spot_launch_farm_pair` | Preview or launch a matched ARM64 + `x86_64` Spot build-farm pair concurrently | With `confirm: true` |
 | `spot_instances` | List active VMs, Spot status, specs, ISA flags, uptime, and passive hourly rates | No |
 | `spot_ssh_config` | Generate `Host <prefix><name> <name>` OpenSSH config, sync all active hosts, clean stale `known_hosts`, and test SSH | Optional config write |

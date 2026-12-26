@@ -2838,8 +2838,34 @@ def _clean_cli_tokens(raw: Any) -> list[str]:
     return out
 
 
+def _boot_hook(project: str, name: str) -> str:
+    """Use an operator's current hook or the private installed snapshot."""
+    if not re.fullmatch(r"[a-z0-9-]+", project or "") or not GCE_NAME_RE.fullmatch(name):
+        return ""
+    roots = (Path.home() / ".config/spot-codex/boot", Path(__file__).resolve().parent / "boot")
+    required = False
+    for root in roots:
+        folder = root / project
+        manifest = folder / "required.txt"
+        if manifest.exists():
+            required |= name in manifest.read_text(encoding="utf-8").splitlines()
+        hook = folder / f"{name}.sh"
+        if not hook.exists():
+            continue
+        if hook.is_symlink() or not hook.is_file() or hook.stat().st_mode & 0o022:
+            raise ValueError("Expected a trusted, non-writable-by-others boot hook")
+        script = hook.read_text(encoding="utf-8")
+        if not script.strip() or "\x00" in script:
+            raise ValueError("Empty or invalid boot hook")
+        return script
+    if required:
+        raise ValueError("Required pre-readiness boot hook is missing")
+    return ""
+
+
 def build_startup_script(
     *,
+    pre_ready_script: str = "",
     os_preset: str = "ubuntu-2404-lts",
     package_bundles: list[str] | None = None,
     packages: list[str] | None = None,
@@ -3345,6 +3371,16 @@ def build_startup_script(
                 ]
             )
 
+    if pre_ready_script:
+        delimiter = "SPOT_PRE_READY_EOF"
+        while delimiter in pre_ready_script.splitlines():
+            delimiter += "_"
+        lines.extend([
+            f"bash -e /dev/fd/3 </dev/null 3<<'{delimiter}' || {{ logger -t spot-bootstrap PRE_READY_FAILED; exit 1; }}",
+            pre_ready_script.rstrip("\n"),
+            delimiter,
+        ])
+
     if pkg_mgr != "none":
         eff_rustc_meta = rust_tc or ""
         ready_cmds = [
@@ -3696,7 +3732,9 @@ def launch_gcp_spot_instance(
     if not local_pubkeys:
         local_pubkeys = [pub_key_text or "<ssh-ed25519-auto-generated-on-launch>"]
 
+    pre_ready_script = _boot_hook(resolved_project, name)
     full_startup = build_startup_script(
+        pre_ready_script=pre_ready_script,
         os_preset=os_preset,
         package_bundles=package_bundles,
         packages=packages,
@@ -3875,6 +3913,7 @@ def launch_gcp_spot_instance(
         "budget": budget,
         "command_preview": " ".join(gcloud_cmd),
         "startup_script_lines": full_startup.splitlines(),
+        "has_pre_ready_script": bool(pre_ready_script),
         "has_shutdown_script": bool(custom_stop),
         "has_provision_script": bool(custom_prov),
     }
