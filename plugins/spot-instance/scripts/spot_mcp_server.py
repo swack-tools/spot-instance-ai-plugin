@@ -1681,7 +1681,12 @@ def _exec_tool_call(req_id: Any, tool_name: str, tool_args: dict[str, Any]) -> N
         _reply(req_id, {"isError": True, "content": [{"type": "text", "text": f"{type(exc).__name__}: {exc}"}]})
 
 
-def _dispatch(req: dict[str, Any], pool: ThreadPoolExecutor | None = None) -> None:
+def _dispatch(
+    req: dict[str, Any],
+    pool: ThreadPoolExecutor | None = None,
+    *,
+    budget_pool: ThreadPoolExecutor | None = None,
+) -> None:
     req_id = req.get("id")
     method = req.get("method", "")
     params = req.get("params") or {}
@@ -1741,6 +1746,10 @@ def _dispatch(req: dict[str, Any], pool: ThreadPoolExecutor | None = None) -> No
     if method == "tools/call":
         tool_name = params.get("name", "")
         tool_args = params.get("arguments") or {}
+        # Each budget operation can read, modify, save and then reload shared
+        # state for its report. Keep the entire operation in arrival order.
+        if tool_name == "spot_budget" and budget_pool is not None:
+            pool = budget_pool
         if pool is not None:
             pool.submit(_exec_tool_call, req_id, tool_name, tool_args)
         else:
@@ -1764,7 +1773,7 @@ def main() -> int:
         print(json.dumps({"server": SERVER_NAME, "version": SERVER_VERSION, "tools": [t["name"] for t in TOOLS]}))
         return 0
 
-    with ThreadPoolExecutor(max_workers=8) as pool:
+    with ThreadPoolExecutor(max_workers=8) as pool, ThreadPoolExecutor(max_workers=1) as budget_pool:
         for line in sys.stdin:
             raw = line.strip()
             if not raw:
@@ -1775,7 +1784,7 @@ def main() -> int:
                 _error(None, -32700, f"Parse error: {exc}")
                 continue
             if isinstance(req, dict):
-                _dispatch(req, pool=pool)
+                _dispatch(req, pool=pool, budget_pool=budget_pool)
     return 0
 
 
