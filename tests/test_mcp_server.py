@@ -1980,12 +1980,42 @@ class McpServerTests(unittest.TestCase):
                 else:
                     os.environ.pop("SPOT_DATA_DIR", None)
 
-        resps = _rpc_session([
+        requests = [
             {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "spot_budget", "arguments": {"action": "billing_report", "scope": "all"}}},
             {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "spot_budget", "arguments": {"action": "upsert_credit", "credit": {"id": "c-demo", "name": "Demo Carry", "initial_usd": 35.0, "start_date": "2026-01-01"}}}},
             {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "spot_budget", "arguments": {"action": "update_billing_settings", "autopay_day": 10, "ai_ultra_grant_day": 18}}},
             {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "spot_budget", "arguments": {"action": "delete_credit", "credit_id": "c-demo"}}},
-        ])
+        ]
+        resps = []
+        with tempfile.TemporaryDirectory() as tmp:
+            env = dict(os.environ)
+            env["PYTHONDONTWRITEBYTECODE"] = "1"
+            env["SPOT_DATA_DIR"] = tmp
+            env["SPOT_SSH_DIR"] = tmp
+            env["SPOT_DEMO_MODE"] = "true"
+            proc = subprocess.Popen(
+                [sys.executable, "-B", str(SERVER), "--data-dir", tmp],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                env=env,
+            )
+            try:
+                assert proc.stdin is not None and proc.stdout is not None
+                for req in requests:
+                    proc.stdin.write(json.dumps(req) + "\n")
+                    proc.stdin.flush()
+                    line = proc.stdout.readline()
+                    if not line:
+                        self.fail(proc.stderr.read() if proc.stderr else "EOF from MCP server")
+                    resps.append(json.loads(line))
+                proc.stdin.close()
+                rc = proc.wait(timeout=10)
+                self.assertEqual(rc, 0, proc.stderr.read() if proc.stderr else "")
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
         by_id = {r["id"]: r["result"]["structuredContent"] for r in resps}
         self.assertEqual(by_id[1]["mode"], "billing")
         self.assertEqual(by_id[1]["source"], "demo")
