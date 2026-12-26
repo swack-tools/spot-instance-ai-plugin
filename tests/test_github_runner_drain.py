@@ -589,16 +589,33 @@ class GithubRunnerDrainTests(TestCase):
         self.assertEqual(res["already_gone"], ["spot-gone"])
         self.assertEqual(res["github_runner_cleanup"]["deregistered"], ["spot-gone-1"])
 
-    def test_extract_github_org_url_precedence(self):
+    def test_extract_github_org_and_host_url_precedence(self):
         self.assertEqual(spot_gcp._extract_github_org_from_runner_cfg({"target": "example-org"}), "example-org")
-        self.assertIsNone(spot_gcp._extract_github_org_from_runner_cfg({"target": "example-org/repo"}))
         self.assertEqual(
-            spot_gcp._extract_github_org_from_runner_cfg({"target": "owner/repo", "url": "https://github.com/example-org"}),
-            "example-org",
+            spot_gcp._extract_github_target_from_runner_cfg({"target": "example-org"}),
+            ("example-org", "github.com"),
         )
-        # Explicit repo URL override must win over an org-shaped target.
-        self.assertIsNone(
-            spot_gcp._extract_github_org_from_runner_cfg({"target": "example-org", "url": "https://github.com/example-org/repo"})
+        self.assertEqual(spot_gcp._extract_github_target_from_runner_cfg({"target": "example-org/repo"}), (None, None))
+        self.assertEqual(
+            spot_gcp._extract_github_target_from_runner_cfg({"target": "owner/repo", "url": "https://github.com/example-org"}),
+            ("example-org", "github.com"),
+        )
+        self.assertEqual(
+            spot_gcp._extract_github_target_from_runner_cfg({"url": "https://ghe.example.com/example-org"}),
+            ("example-org", "ghe.example.com"),
+        )
+        # Explicit repo URL override, non-https URL, or URL with port must not target an org pool.
+        self.assertEqual(
+            spot_gcp._extract_github_target_from_runner_cfg({"target": "example-org", "url": "https://github.com/example-org/repo"}),
+            (None, None),
+        )
+        self.assertEqual(
+            spot_gcp._extract_github_target_from_runner_cfg({"url": "http://ghe.example.com/example-org"}),
+            (None, None),
+        )
+        self.assertEqual(
+            spot_gcp._extract_github_target_from_runner_cfg({"url": "https://ghe.example.com:8443/example-org"}),
+            (None, None),
         )
 
     def test_scale_down_auto_wires_github_org_when_gh_present_and_skips_when_missing(self):
@@ -629,7 +646,27 @@ class GithubRunnerDrainTests(TestCase):
         kwargs = term_mock.call_args.kwargs
         self.assertTrue(kwargs["deregister_github_runners"])
         self.assertEqual(kwargs["github_org"], "example-org")
+        self.assertEqual(kwargs["github_host"], "github.com")
         self.assertEqual(kwargs["drain_timeout_seconds"], 300)
+
+        with (
+            mock.patch.object(spot_gcp, "read_host_registry", return_value=fake_reg),
+            mock.patch.object(spot_gcp.shutil, "which", return_value="/usr/bin/gh"),
+            mock.patch.object(spot_gcp, "terminate_gcp_spot_instances", return_value={"status": "terminated"}) as term_ghes_mock,
+        ):
+            spot_gcp.evaluate_queue_scaling(
+                queued_jobs=0,
+                active_tokens=0,
+                idle_minutes=35,
+                arch="arm64",
+                min_hosts=0,
+                scale_down_idle_minutes=30,
+                github_runner={"url": "https://ghe.example.com/example-org"},
+                project="demo-project",
+                demo_mode=False,
+                confirm=True,
+            )
+        self.assertEqual(term_ghes_mock.call_args.kwargs["github_host"], "ghe.example.com")
 
         with (
             mock.patch.object(spot_gcp, "read_host_registry", return_value=fake_reg),
@@ -670,6 +707,7 @@ class GithubRunnerDrainTests(TestCase):
                     "names": ["spot-ci-1"],
                     "deregister_github_runners": True,
                     "github_org": "example-org",
+                    "github_host": "ghe.example.com",
                     "drain_timeout_seconds": 120,
                     "force_deregister_busy": True,
                     "confirm": False,
@@ -678,6 +716,7 @@ class GithubRunnerDrainTests(TestCase):
         kwargs = term_mock.call_args.kwargs
         self.assertTrue(kwargs["deregister_github_runners"])
         self.assertEqual(kwargs["github_org"], "example-org")
+        self.assertEqual(kwargs["github_host"], "ghe.example.com")
         self.assertEqual(kwargs["drain_timeout_seconds"], 120)
         self.assertTrue(kwargs["force_deregister_busy"])
 
@@ -848,6 +887,53 @@ class GithubRunnerDrainTests(TestCase):
         self.assertEqual(res["budget"]["active_managed_count"], 0)
         self.assertEqual(res["budget"]["active_hourly_burn_usd"], 0.0)
         self.assertGreater(res["budget"]["accrued_spend_usd"], 0.0)
+
+    def test_github_host_passed_to_gh_api_list_and_delete_and_validated(self):
+        runners_json = json.dumps(
+            [{"runners": [{"id": 601, "name": "spot-ci-9-1", "status": "online", "busy": False, "labels": []}]}]
+        )
+        calls: list[list[str]] = []
+
+        def fake_run_cmd(argv, timeout=120):
+            calls.append(argv)
+            if "-X" not in argv:
+                return subprocess.CompletedProcess(argv, 0, stdout=runners_json, stderr="")
+            return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+
+        with (
+            mock.patch.object(spot_gcp, "resolve_gcp_project", return_value="demo-project"),
+            mock.patch.object(spot_gcp, "list_gcp_instances", return_value=self._sample_live(["spot-ci-9"])),
+            mock.patch.object(spot_gcp, "_delete_instance_via_rest", return_value={"status": "DONE"}),
+            mock.patch.object(spot_gcp, "load_ledger", return_value={"instances": {}, "accrued_spend_usd": 0.0}),
+            mock.patch.object(spot_gcp, "save_ledger"),
+            mock.patch.object(spot_gcp, "update_host_registry_entry"),
+            mock.patch.object(spot_gcp, "_prune_ssh_config_aliases"),
+            mock.patch.object(spot_gcp, "cleanup_ssh_known_hosts"),
+            mock.patch.object(spot_gcp, "summarize_budget", return_value={}),
+            mock.patch.object(spot_gcp, "_run_cmd", side_effect=fake_run_cmd),
+        ):
+            res = spot_gcp.terminate_gcp_spot_instances(
+                names=["spot-ci-9"],
+                deregister_github_runners=True,
+                github_org="example-org",
+                github_host="ghe.example.com",
+                confirm=True,
+            )
+
+        self.assertEqual(res["status"], "terminated")
+        self.assertEqual(res["github_runner_cleanup"]["host"], "ghe.example.com")
+        self.assertTrue(len(calls) >= 2)
+        for cmd in calls:
+            self.assertEqual(cmd[:4], ["gh", "api", "--hostname", "ghe.example.com"])
+
+        with self.assertRaisesRegex(ValueError, "Invalid GitHub hostname"):
+            spot_gcp.terminate_gcp_spot_instances(
+                names=["spot-ci-9"],
+                deregister_github_runners=True,
+                github_org="example-org",
+                github_host="ghe.example.com:8443/bad",
+                confirm=False,
+            )
 
 
 if __name__ == "__main__":

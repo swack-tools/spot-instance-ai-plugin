@@ -1156,6 +1156,10 @@
           "type": "string",
           "description": "GitHub organization slug required when deregister_github_runners=true."
         },
+        "github_host": {
+          "type": "string",
+          "description": "Optional GitHub Enterprise Server hostname passed to gh api --hostname (defaults to github.com / GH_HOST)."
+        },
         "drain_timeout_seconds": {
           "type": "integer",
           "minimum": 0,

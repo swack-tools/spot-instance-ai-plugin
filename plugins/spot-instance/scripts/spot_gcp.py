@@ -5078,23 +5078,43 @@ def _delete_instance_via_rest(
 
 
 GITHUB_ORG_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$")
+GITHUB_HOST_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$")
+
+
+def _extract_github_target_from_runner_cfg(
+    github_runner: dict[str, Any] | None,
+) -> tuple[str | None, str | None]:
+    """Return (org, hostname) when github_runner targets an org runner pool."""
+    if not isinstance(github_runner, dict):
+        return None, None
+    raw_url = str(github_runner.get("url") or "").strip().rstrip("/")
+    if raw_url:
+        parsed = urllib.parse.urlparse(raw_url)
+        host = (parsed.hostname or "").lower()
+        if (
+            parsed.scheme != "https"
+            or parsed.username
+            or parsed.password
+            or parsed.port is not None
+            or parsed.query
+            or parsed.fragment
+            or not host
+            or not GITHUB_HOST_RE.match(host)
+        ):
+            return None, None
+        parts = [p for p in parsed.path.split("/") if p]
+        if len(parts) == 1 and GITHUB_ORG_RE.match(parts[0]):
+            return parts[0], host
+        return None, None
+    raw_target = str(github_runner.get("target") or "").strip().strip("/")
+    if raw_target and "/" not in raw_target and GITHUB_ORG_RE.match(raw_target):
+        return raw_target, "github.com"
+    return None, None
 
 
 def _extract_github_org_from_runner_cfg(github_runner: dict[str, Any] | None) -> str | None:
     """Return a GitHub organization slug when github_runner targets an org runner pool."""
-    if not isinstance(github_runner, dict):
-        return None
-    raw_url = str(github_runner.get("url") or "").strip().rstrip("/")
-    if raw_url:
-        parsed = urllib.parse.urlparse(raw_url)
-        parts = [p for p in parsed.path.split("/") if p]
-        if len(parts) == 1 and GITHUB_ORG_RE.match(parts[0]):
-            return parts[0]
-        return None
-    raw_target = str(github_runner.get("target") or "").strip().strip("/")
-    if raw_target and "/" not in raw_target and GITHUB_ORG_RE.match(raw_target):
-        return raw_target
-    return None
+    return _extract_github_target_from_runner_cfg(github_runner)[0]
 
 
 _SLOT_SUFFIX_RE = re.compile(r"^(?:slot-?)?\d+$")
@@ -5158,9 +5178,21 @@ def _runner_matches_vm(
     return _matched_vm_for_runner(runner, vm_names, exclude_vm_names=exclude_vm_names) is not None
 
 
-def _run_gh_api(args: list[str], *, timeout: int = 30) -> tuple[subprocess.CompletedProcess[str] | None, str | None]:
+def _run_gh_api(
+    args: list[str],
+    *,
+    timeout: int = 30,
+    github_host: str | None = None,
+) -> tuple[subprocess.CompletedProcess[str] | None, str | None]:
+    cmd = ["gh", "api"]
+    host = (github_host or "").strip()
+    if host:
+        if not GITHUB_HOST_RE.match(host):
+            raise ValueError(f"Invalid GitHub hostname: '{github_host}'")
+        cmd.extend(["--hostname", host])
+    cmd.extend(args)
     try:
-        res = _run_cmd(["gh", "api", *args], timeout=timeout)
+        res = _run_cmd(cmd, timeout=timeout)
         return res, None
     except FileNotFoundError:
         return None, "gh CLI is not installed; skipping GitHub runner deregistration"
@@ -5168,10 +5200,15 @@ def _run_gh_api(args: list[str], *, timeout: int = 30) -> tuple[subprocess.Compl
         return None, f"gh api timed out after {timeout}s"
 
 
-def _list_github_org_runners(github_org: str) -> tuple[list[dict[str, Any]], str | None]:
+def _list_github_org_runners(
+    github_org: str,
+    *,
+    github_host: str | None = None,
+) -> tuple[list[dict[str, Any]], str | None]:
     res, run_err = _run_gh_api(
         ["--paginate", "--slurp", f"orgs/{github_org}/actions/runners?per_page=100"],
         timeout=30,
+        github_host=github_host,
     )
     if run_err:
         return [], run_err
@@ -5197,6 +5234,7 @@ def _deregister_github_runners_for_vms(
     *,
     vm_names: list[str],
     github_org: str,
+    github_host: str | None = None,
     drain_timeout_seconds: int = 0,
     force_deregister_busy: bool = False,
     dry_run: bool = False,
@@ -5207,6 +5245,10 @@ def _deregister_github_runners_for_vms(
     org = (github_org or "").strip()
     if not org or not GITHUB_ORG_RE.match(org):
         raise ValueError(f"Invalid GitHub organization name: '{github_org}'")
+    eff_host = (github_host or "").strip()
+    if eff_host and not GITHUB_HOST_RE.match(eff_host):
+        raise ValueError(f"Invalid GitHub hostname: '{github_host}'")
+    host_arg = eff_host or None
 
     summary: dict[str, Any] = {
         "org": org,
@@ -5217,6 +5259,8 @@ def _deregister_github_runners_for_vms(
         "skipped_busy_vms": [],
         "errors": [],
     }
+    if eff_host:
+        summary["host"] = eff_host
     if not vm_names:
         return summary
 
@@ -5233,6 +5277,7 @@ def _deregister_github_runners_for_vms(
         del_res, del_err = _run_gh_api(
             ["-X", "DELETE", f"orgs/{org}/actions/runners/{rid}"],
             timeout=20,
+            github_host=host_arg,
         )
         if del_err:
             return "failed", del_err
@@ -5286,7 +5331,7 @@ def _deregister_github_runners_for_vms(
         if not failures:
             return []
 
-        fresh_runners, relist_err = _list_github_org_runners(org)
+        fresh_runners, relist_err = _list_github_org_runners(org, github_host=host_arg)
         newly_busy: list[tuple[dict[str, Any], str]] = []
         if relist_err:
             summary["errors"].append(relist_err)
@@ -5343,7 +5388,7 @@ def _deregister_github_runners_for_vms(
                 merged.append((r, owner_vm))
         return merged
 
-    runners, list_err = _list_github_org_runners(org)
+    runners, list_err = _list_github_org_runners(org, github_host=host_arg)
     if list_err:
         summary["errors"].append(list_err)
         return summary
@@ -5362,7 +5407,7 @@ def _deregister_github_runners_for_vms(
             if remaining <= 0:
                 break
             time.sleep(min(float(poll_interval_seconds), max(0.05, remaining)))
-            runners, list_err = _list_github_org_runners(org)
+            runners, list_err = _list_github_org_runners(org, github_host=host_arg)
             if list_err:
                 summary["errors"].append(list_err)
                 break
@@ -5465,7 +5510,8 @@ def _settle_ledger_instance(ledger: dict[str, Any], name: str) -> tuple[bool, fl
             dt = datetime.strptime(launched_at, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
             elapsed_hours = max(1.0 / 60.0, (_utc_now() - dt).total_seconds() / 3600.0)
         except ValueError:
-            pass
+            # Fall back to minimum 1-minute billing increment when launched_at is malformed.
+            elapsed_hours = 1.0 / 60.0
     settled_usd = round(hourly * elapsed_hours, 5)
     ledger["accrued_spend_usd"] = round(float(ledger.get("accrued_spend_usd", 0.0)) + settled_usd, 5)
     entry["status"] = "terminated"
@@ -5484,6 +5530,7 @@ def terminate_gcp_spot_instances(
     project: str | None = None,
     deregister_github_runners: bool = False,
     github_org: str | None = None,
+    github_host: str | None = None,
     drain_timeout_seconds: int = 0,
     force_deregister_busy: bool = False,
     confirm: bool = False,
@@ -5494,6 +5541,10 @@ def terminate_gcp_spot_instances(
     eff_gh_org = (github_org or "").strip()
     if deregister_github_runners and not eff_gh_org:
         raise ValueError("github_org is required when deregister_github_runners=True")
+    eff_gh_host = (github_host or "").strip()
+    if deregister_github_runners and eff_gh_host and not GITHUB_HOST_RE.match(eff_gh_host):
+        raise ValueError(f"Invalid GitHub hostname: '{github_host}'")
+    gh_host_arg = eff_gh_host or None
 
     proj = resolve_gcp_project(project)
     live = list_gcp_instances(project=proj, managed_only=False)
@@ -5542,6 +5593,7 @@ def terminate_gcp_spot_instances(
             dry_res["github_runner_cleanup"] = _deregister_github_runners_for_vms(
                 vm_names=[t["name"] for t in targets] + already_gone,
                 github_org=eff_gh_org,
+                github_host=gh_host_arg,
                 drain_timeout_seconds=drain_timeout_seconds,
                 force_deregister_busy=force_deregister_busy,
                 dry_run=True,
@@ -5555,6 +5607,7 @@ def terminate_gcp_spot_instances(
         gh_cleanup = _deregister_github_runners_for_vms(
             vm_names=[t["name"] for t in targets],
             github_org=eff_gh_org,
+            github_host=gh_host_arg,
             drain_timeout_seconds=drain_timeout_seconds,
             force_deregister_busy=force_deregister_busy,
             dry_run=False,
@@ -5571,6 +5624,8 @@ def terminate_gcp_spot_instances(
             "skipped_busy_vms": [],
             "errors": [],
         }
+        if gh_host_arg:
+            gh_cleanup["host"] = gh_host_arg
 
     preserved_set = set(preserved_busy_vms)
     delete_targets = [t for t in targets if t["name"] not in preserved_set]
@@ -5598,6 +5653,7 @@ def terminate_gcp_spot_instances(
                 post_cleanup = _deregister_github_runners_for_vms(
                     vm_names=already_gone,
                     github_org=eff_gh_org,
+                    github_host=gh_host_arg,
                     drain_timeout_seconds=0,
                     force_deregister_busy=force_deregister_busy,
                     dry_run=False,
@@ -5731,6 +5787,7 @@ def terminate_gcp_spot_instances(
             post_cleanup = _deregister_github_runners_for_vms(
                 vm_names=sweep_names,
                 github_org=eff_gh_org,
+                github_host=gh_host_arg,
                 drain_timeout_seconds=15 if use_rest else 0,
                 force_deregister_busy=force_deregister_busy,
                 dry_run=False,
@@ -5842,7 +5899,7 @@ def evaluate_queue_scaling(
             target_delta = -1
             reason = f"Queue empty, 0 active tokens, and idle {idle_minutes}m >= {scale_down_idle_minutes}m; targeting unpinned non-floor {victim['name']}."
             if confirm and not demo_mode:
-                gh_org = _extract_github_org_from_runner_cfg(github_runner)
+                gh_org, gh_host = _extract_github_target_from_runner_cfg(github_runner)
                 can_deregister_gh = bool(gh_org and shutil.which("gh"))
                 action_preview = terminate_gcp_spot_instances(
                     names=[victim["name"]],
@@ -5851,6 +5908,7 @@ def evaluate_queue_scaling(
                     project=project,
                     deregister_github_runners=can_deregister_gh,
                     github_org=gh_org if can_deregister_gh else None,
+                    github_host=gh_host if can_deregister_gh else None,
                     drain_timeout_seconds=min(300, max(0, int(scale_down_idle_minutes)) * 60) if can_deregister_gh else 0,
                     confirm=True,
                 )

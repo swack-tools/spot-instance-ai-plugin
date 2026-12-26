@@ -21,6 +21,7 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 from spot_gcp import (  # noqa: E402
+    GITHUB_HOST_RE,
     GITHUB_ORG_RE,
     BudgetExceededError,
     UnmanagedInstanceError,
@@ -922,6 +923,7 @@ def _tool_definitions() -> list[dict[str, Any]]:
                     "project": {"type": "string"},
                     "deregister_github_runners": {"type": "boolean", "default": False, "description": "Also drain and deregister matching organization GitHub Actions runners before and after VM deletion."},
                     "github_org": {"type": "string", "description": "GitHub organization slug required when deregister_github_runners=true."},
+                    "github_host": {"type": "string", "description": "Optional GitHub Enterprise Server hostname passed to gh api --hostname (defaults to github.com / GH_HOST)."},
                     "drain_timeout_seconds": {"type": "integer", "minimum": 0, "default": 0, "description": "Seconds to wait for busy matched online runners to become idle before deleting."},
                     "force_deregister_busy": {"type": "boolean", "default": False, "description": "Also deregister matched runners and delete VMs that remain busy after draining."},
                     "confirm": {"type": "boolean", "default": False},
@@ -1379,16 +1381,20 @@ def _handle_tool_call(name: str, args: dict[str, Any]) -> dict[str, Any]:
         confirm = bool(args.get("confirm", False))
         deregister_gh = bool(args.get("deregister_github_runners", False))
         gh_org = args.get("github_org")
+        gh_host = args.get("github_host")
         if confirm and cfg["demo_mode"]:
             raise RuntimeError("Demo Mode is active. Run spot_configure(demo_mode=false) before live termination.")
         if cfg["demo_mode"]:
             eff_org = (str(gh_org or "")).strip()
+            eff_host = (str(gh_host or "")).strip()
             if deregister_gh and (not eff_org or not GITHUB_ORG_RE.match(eff_org)):
                 raise ValueError(
                     "github_org is required and must be a valid GitHub organization slug when deregister_github_runners=True"
                     if not eff_org
                     else f"Invalid GitHub organization name: '{eff_org}'"
                 )
+            if deregister_gh and eff_host and not GITHUB_HOST_RE.match(eff_host):
+                raise ValueError(f"Invalid GitHub hostname: '{eff_host}'")
             demo_by_name = {vm["name"]: vm for vm in _demo_instances()}
             targets = []
             already_gone = []
@@ -1408,7 +1414,7 @@ def _handle_tool_call(name: str, args: dict[str, Any]) -> dict[str, Any]:
                 "message": "Demo Mode preview: pass confirm=true after disabling Demo Mode to delete Spot instances.",
             }
             if deregister_gh:
-                res["github_runner_cleanup"] = {
+                cleanup_preview: dict[str, Any] = {
                     "org": eff_org,
                     "dry_run": True,
                     "matched": [
@@ -1420,6 +1426,9 @@ def _handle_tool_call(name: str, args: dict[str, Any]) -> dict[str, Any]:
                     "skipped_busy_vms": [],
                     "errors": [],
                 }
+                if eff_host:
+                    cleanup_preview["host"] = eff_host
+                res["github_runner_cleanup"] = cleanup_preview
         else:
             allow_prefixes = args.get("allow_prefixes")
             if allow_prefixes is None and cfg.get("allowed_name_prefixes"):
@@ -1433,6 +1442,7 @@ def _handle_tool_call(name: str, args: dict[str, Any]) -> dict[str, Any]:
                 project=args.get("project") or (cfg["gcp_project"] or None),
                 deregister_github_runners=deregister_gh,
                 github_org=gh_org,
+                github_host=gh_host,
                 drain_timeout_seconds=int(args.get("drain_timeout_seconds", 0)),
                 force_deregister_busy=bool(args.get("force_deregister_busy", False)),
                 confirm=confirm,
