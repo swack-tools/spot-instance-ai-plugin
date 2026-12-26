@@ -470,6 +470,33 @@ class GithubRunnerDrainTests(TestCase):
         self.assertEqual(reg_mock.call_count, 0)
         self.assertEqual(ssh_mock.call_count, 0)
 
+    def test_non_deregister_rest_delete_stays_async_with_running_op(self):
+        with (
+            mock.patch.object(spot_gcp, "resolve_gcp_project", return_value="demo-project"),
+            mock.patch.object(spot_gcp, "list_gcp_instances", return_value=self._sample_live(["spot-ci-5"])),
+            mock.patch.object(
+                spot_gcp,
+                "_delete_instance_via_rest",
+                return_value={"name": "op-running", "status": "RUNNING"},
+            ),
+            mock.patch.object(spot_gcp, "_wait_for_rest_operation") as wait_mock,
+            mock.patch.object(spot_gcp, "load_ledger", return_value={"instances": {}, "accrued_spend_usd": 0.0}),
+            mock.patch.object(spot_gcp, "save_ledger"),
+            mock.patch.object(spot_gcp, "update_host_registry_entry"),
+            mock.patch.object(spot_gcp, "_prune_ssh_config_aliases"),
+            mock.patch.object(spot_gcp, "cleanup_ssh_known_hosts"),
+            mock.patch.object(spot_gcp, "summarize_budget", return_value={}),
+        ):
+            res = spot_gcp.terminate_gcp_spot_instances(
+                names=["spot-ci-5"],
+                deregister_github_runners=False,
+                confirm=True,
+            )
+
+        self.assertEqual(res["status"], "terminated")
+        self.assertTrue(res["async"])
+        self.assertEqual(wait_mock.call_count, 0)
+
     def test_missing_id_and_cli_missing_or_timeout_do_not_crash_vm_delete(self):
         missing_id_json = json.dumps(
             [{"runners": [{"name": "spot-ci-6-1", "status": "offline", "busy": False, "labels": []}]}]

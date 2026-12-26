@@ -5560,13 +5560,17 @@ def terminate_gcp_spot_instances(
     pending_deletions: list[dict[str, Any]] = []
     errors: list[str] = []
 
-    ops_to_wait: list[tuple[str, str, str]] = [
-        (t["name"], t["zone"], op_name)
-        for t, res, op_name in results
-        if res.returncode == 0 and op_name
-    ]
+    ops_to_wait: list[tuple[str, str, str]] = (
+        [
+            (t["name"], t["zone"], op_name)
+            for t, res, op_name in results
+            if res.returncode == 0 and op_name
+        ]
+        if deregister_github_runners and use_rest
+        else []
+    )
     op_outcomes: dict[str, tuple[str, str | None]] = {}
-    if deregister_github_runners and use_rest and ops_to_wait:
+    if ops_to_wait:
         with ThreadPoolExecutor(max_workers=min(8, len(ops_to_wait))) as pool:
             op_outcomes = dict(
                 pool.map(
@@ -5628,7 +5632,7 @@ def terminate_gcp_spot_instances(
     if errors:
         raise RuntimeError(f"Failed to delete {len(errors)} instance(s): {'; '.join(errors)}")
 
-    waited_for_ops = bool(ops_to_wait) and not pending_deletions
+    waited_for_ops = bool(op_outcomes) and not pending_deletions
     if deregister_github_runners and gh_cleanup is not None:
         sweep_names = cleanup_names + [p["name"] for p in pending_deletions]
         if sweep_names:
