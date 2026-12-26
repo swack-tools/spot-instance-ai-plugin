@@ -5220,28 +5220,28 @@ def _deregister_github_runners_for_vms(
     if not vm_names:
         return summary
 
-    def _delete_runner(r: dict[str, Any], deleted_keys: set[Any]) -> None:
+    def _delete_runner(r: dict[str, Any], deleted_keys: set[Any]) -> tuple[str, str | None]:
         rname = str(r.get("name") or "")
         rid = r.get("id")
         rkey = rid if rid is not None else ("name", rname)
         if rkey in deleted_keys:
-            return
+            return "deleted", None
         if rid is None:
             summary["errors"].append(f"{rname or '<unnamed>'}: missing runner id")
             deleted_keys.add(rkey)
-            return
+            return "missing_id", None
         del_res, del_err = _run_gh_api(
             ["-X", "DELETE", f"orgs/{org}/actions/runners/{rid}"],
             timeout=20,
         )
         if del_err:
-            summary["errors"].append(f"{rname} ({rid}): {del_err}")
-        elif del_res is not None and del_res.returncode == 0:
+            return "failed", del_err
+        if del_res is not None and del_res.returncode == 0:
             summary["deregistered"].append(rname)
             deleted_keys.add(rkey)
-        else:
-            msg = (del_res.stderr or del_res.stdout).strip() if del_res is not None else "unknown error"
-            summary["errors"].append(f"{rname} ({rid}): {msg}")
+            return "deleted", None
+        msg = (del_res.stderr or del_res.stdout).strip() if del_res is not None else "unknown error"
+        return "failed", msg
 
     matched_by_key: dict[Any, dict[str, Any]] = {}
     deleted_keys: set[Any] = set()
@@ -5274,6 +5274,75 @@ def _deregister_github_runners_for_vms(
                 idle_pairs.append((r, owner_vm))
         return idle_pairs, busy_pairs
 
+    def _delete_idle_pairs(
+        idle_list: list[tuple[dict[str, Any], str]],
+    ) -> list[tuple[dict[str, Any], str]]:
+        """Delete idle runners; recheck failures so runners that turned busy during DELETE enter drain/preservation."""
+        failures: list[tuple[dict[str, Any], str, str]] = []
+        for r, owner_vm in idle_list:
+            outcome, err_msg = _delete_runner(r, deleted_keys)
+            if outcome == "failed":
+                failures.append((r, owner_vm, err_msg or "unknown error"))
+        if not failures:
+            return []
+
+        fresh_runners, relist_err = _list_github_org_runners(org)
+        newly_busy: list[tuple[dict[str, Any], str]] = []
+        if relist_err:
+            summary["errors"].append(relist_err)
+            for r, owner_vm, err_msg in failures:
+                rname = str(r.get("name") or "")
+                rid = r.get("id")
+                rkey = rid if rid is not None else ("name", rname)
+                low = err_msg.lower()
+                if any(tok in low for tok in ("running a job", "busy", "422", "unprocessable")):
+                    if rkey in matched_by_key:
+                        matched_by_key[rkey]["busy"] = True
+                    newly_busy.append((r, owner_vm))
+                else:
+                    summary["errors"].append(f"{rname} ({rid}): {err_msg}")
+            return newly_busy
+
+        fresh_by_id = {fr.get("id"): fr for fr in fresh_runners if fr.get("id") is not None}
+        fresh_by_name = {str(fr.get("name") or ""): fr for fr in fresh_runners if fr.get("name")}
+        for r, owner_vm, err_msg in failures:
+            rname = str(r.get("name") or "")
+            rid = r.get("id")
+            rkey = rid if rid is not None else ("name", rname)
+            fr = fresh_by_id.get(rid) if rid is not None else fresh_by_name.get(rname)
+            if fr is None:
+                deleted_keys.add(rkey)
+                continue
+            if fr.get("status") == "online" and bool(fr.get("busy")):
+                matched_by_key[rkey] = {
+                    "id": fr.get("id"),
+                    "name": str(fr.get("name") or rname),
+                    "status": "online",
+                    "busy": True,
+                    "vm": owner_vm,
+                }
+                newly_busy.append((fr, owner_vm))
+            else:
+                summary["errors"].append(f"{rname} ({rid}): {err_msg}")
+        return newly_busy
+
+    def _merge_busy_pairs(
+        existing: list[tuple[dict[str, Any], str]],
+        extra: list[tuple[dict[str, Any], str]],
+    ) -> list[tuple[dict[str, Any], str]]:
+        if not extra:
+            return existing
+        merged: list[tuple[dict[str, Any], str]] = []
+        seen_keys: set[Any] = set()
+        for r, owner_vm in existing + extra:
+            rname = str(r.get("name") or "")
+            rid = r.get("id")
+            rkey = rid if rid is not None else ("name", rname)
+            if rkey not in seen_keys:
+                seen_keys.add(rkey)
+                merged.append((r, owner_vm))
+        return merged
+
     runners, list_err = _list_github_org_runners(org)
     if list_err:
         summary["errors"].append(list_err)
@@ -5284,8 +5353,7 @@ def _deregister_github_runners_for_vms(
         summary["matched"] = list(matched_by_key.values())
         return summary
 
-    for r, _vm in idle_pairs:
-        _delete_runner(r, deleted_keys)
+    busy_pairs = _merge_busy_pairs(busy_pairs, _delete_idle_pairs(idle_pairs))
 
     if busy_pairs and drain_timeout_seconds > 0:
         deadline = time.monotonic() + max(0, int(drain_timeout_seconds))
@@ -5299,14 +5367,16 @@ def _deregister_github_runners_for_vms(
                 summary["errors"].append(list_err)
                 break
             idle_pairs, busy_pairs = _collect_matches(runners)
-            for r, _vm in idle_pairs:
-                _delete_runner(r, deleted_keys)
+            busy_pairs = _merge_busy_pairs(busy_pairs, _delete_idle_pairs(idle_pairs))
 
     skipped_busy_vms_set: set[str] = set()
     for r, owner_vm in busy_pairs:
         rname = str(r.get("name") or "")
+        rid = r.get("id")
         if force_deregister_busy:
-            _delete_runner(r, deleted_keys)
+            outcome, err_msg = _delete_runner(r, deleted_keys)
+            if outcome == "failed":
+                summary["errors"].append(f"{rname} ({rid}): {err_msg}")
         else:
             if rname and rname not in summary["skipped_busy"]:
                 summary["skipped_busy"].append(rname)
@@ -5380,6 +5450,28 @@ def _merge_gh_cleanup(base: dict[str, Any], update: dict[str, Any], *, preserved
     base["skipped_busy"] = sorted((set(base["skipped_busy"]) | set(update["skipped_busy"])) - dereg_set)
     base["skipped_busy_vms"] = list(preserved_busy_vms)
     base["errors"].extend(update["errors"])
+
+
+def _settle_ledger_instance(ledger: dict[str, Any], name: str) -> tuple[bool, float]:
+    """Mark a running ledger entry terminated and accrue spend; returns (changed, settled_usd)."""
+    entry = ledger.get("instances", {}).get(name)
+    if not isinstance(entry, dict) or entry.get("status") == "terminated":
+        return False, 0.0
+    hourly = float(entry.get("hourly_usd", 0.0))
+    launched_at = entry.get("launched_at")
+    elapsed_hours = 1.0 / 60.0
+    if launched_at:
+        try:
+            dt = datetime.strptime(launched_at, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+            elapsed_hours = max(1.0 / 60.0, (_utc_now() - dt).total_seconds() / 3600.0)
+        except ValueError:
+            pass
+    settled_usd = round(hourly * elapsed_hours, 5)
+    ledger["accrued_spend_usd"] = round(float(ledger.get("accrued_spend_usd", 0.0)) + settled_usd, 5)
+    entry["status"] = "terminated"
+    entry["terminated_at"] = _utc_iso()
+    entry["settled_usd"] = settled_usd
+    return True, settled_usd
 
 
 def terminate_gcp_spot_instances(
@@ -5484,7 +5576,15 @@ def terminate_gcp_spot_instances(
     delete_targets = [t for t in targets if t["name"] not in preserved_set]
 
     if not delete_targets:
+        ledger = load_ledger()
+        ledger_changed = False
         if already_gone:
+            for nm in already_gone:
+                changed, _ = _settle_ledger_instance(ledger, nm)
+                if changed:
+                    ledger_changed = True
+            if ledger_changed:
+                save_ledger(ledger)
             with _FLEET_VM_LOCK:
                 _FLEET_VM_CACHE.clear()
             for nm in already_gone:
@@ -5511,7 +5611,7 @@ def terminate_gcp_spot_instances(
             "project": proj,
             "deleted": [],
             "already_gone": already_gone,
-            "budget": summarize_budget(load_ledger()),
+            "budget": summarize_budget(ledger),
         }
         if gh_cleanup is not None:
             skipped_res["skipped_busy_vms"] = preserved_busy_vms
@@ -5556,6 +5656,7 @@ def terminate_gcp_spot_instances(
         results = list(pool.map(_delete_one, delete_targets))
 
     ledger = load_ledger()
+    ledger_changed = False
     deleted: list[dict[str, Any]] = []
     pending_deletions: list[dict[str, Any]] = []
     errors: list[str] = []
@@ -5592,26 +5693,17 @@ def terminate_gcp_spot_instances(
             if gh_cleanup is not None and op_err:
                 gh_cleanup["errors"].append(op_err)
             continue
-        entry = ledger.get("instances", {}).get(t["name"])
-        settled_usd = 0.0
-        if isinstance(entry, dict):
-            hourly = float(entry.get("hourly_usd", 0.0))
-            launched_at = entry.get("launched_at")
-            elapsed_hours = 1.0 / 60.0
-            if launched_at:
-                try:
-                    dt = datetime.strptime(launched_at, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
-                    elapsed_hours = max(1.0 / 60.0, (_utc_now() - dt).total_seconds() / 3600.0)
-                except ValueError:
-                    pass
-            settled_usd = round(hourly * elapsed_hours, 5)
-            ledger["accrued_spend_usd"] = round(float(ledger.get("accrued_spend_usd", 0.0)) + settled_usd, 5)
-            entry["status"] = "terminated"
-            entry["terminated_at"] = _utc_iso()
-            entry["settled_usd"] = settled_usd
+        changed, settled_usd = _settle_ledger_instance(ledger, t["name"])
+        if changed:
+            ledger_changed = True
         deleted.append({"name": t["name"], "zone": t["zone"], "ip": t.get("ip", ""), "settled_usd": settled_usd})
 
-    if deleted:
+    for nm in already_gone:
+        changed, _ = _settle_ledger_instance(ledger, nm)
+        if changed:
+            ledger_changed = True
+
+    if deleted or ledger_changed:
         save_ledger(ledger)
     cleanup_names = [d["name"] for d in deleted] + already_gone
     if cleanup_names:

@@ -705,6 +705,150 @@ class GithubRunnerDrainTests(TestCase):
         self.assertEqual(structured["github_runner_cleanup"]["org"], "example-org")
         self.assertEqual(structured["github_runner_cleanup"]["matched"][0]["name"], f"{demo_vm_name}-1")
 
+    def test_idle_delete_failure_on_newly_busy_runner_preserves_vm(self):
+        idle_json = json.dumps(
+            [{"runners": [{"id": 501, "name": "spot-ci-7-1", "status": "online", "busy": False, "labels": []}]}]
+        )
+        busy_json = json.dumps(
+            [{"runners": [{"id": 501, "name": "spot-ci-7-1", "status": "online", "busy": True, "labels": []}]}]
+        )
+        list_responses = [idle_json, busy_json]
+
+        def fake_run_cmd(argv, timeout=120):
+            if argv[:2] == ["gh", "api"] and "-X" not in argv:
+                return subprocess.CompletedProcess(argv, 0, stdout=list_responses.pop(0), stderr="")
+            return subprocess.CompletedProcess(
+                argv,
+                1,
+                stdout="",
+                stderr="gh: Runner is currently running a job (HTTP 422)",
+            )
+
+        with (
+            mock.patch.object(spot_gcp, "resolve_gcp_project", return_value="demo-project"),
+            mock.patch.object(spot_gcp, "list_gcp_instances", return_value=self._sample_live(["spot-ci-7"])),
+            mock.patch.object(spot_gcp, "_delete_instance_via_rest", return_value={"status": "DONE"}) as del_mock,
+            mock.patch.object(spot_gcp, "load_ledger", return_value={"instances": {}, "accrued_spend_usd": 0.0}),
+            mock.patch.object(spot_gcp, "save_ledger"),
+            mock.patch.object(spot_gcp, "update_host_registry_entry") as reg_mock,
+            mock.patch.object(spot_gcp, "_prune_ssh_config_aliases") as ssh_mock,
+            mock.patch.object(spot_gcp, "cleanup_ssh_known_hosts"),
+            mock.patch.object(spot_gcp, "summarize_budget", return_value={}),
+            mock.patch.object(spot_gcp, "_run_cmd", side_effect=fake_run_cmd),
+        ):
+            res = spot_gcp.terminate_gcp_spot_instances(
+                names=["spot-ci-7"],
+                deregister_github_runners=True,
+                github_org="example-org",
+                drain_timeout_seconds=0,
+                force_deregister_busy=False,
+                confirm=True,
+            )
+
+        self.assertEqual(res["status"], "skipped_busy")
+        self.assertEqual(res["deleted"], [])
+        self.assertEqual(res["skipped_busy_vms"], ["spot-ci-7"])
+        self.assertEqual(res["github_runner_cleanup"]["skipped_busy"], ["spot-ci-7-1"])
+        self.assertEqual(res["github_runner_cleanup"]["errors"], [])
+        self.assertEqual(del_mock.call_count, 0)
+        self.assertEqual(reg_mock.call_count, 0)
+        self.assertEqual(ssh_mock.call_count, 0)
+
+    def test_idle_delete_failure_on_newly_busy_runner_drains_when_timeout_set(self):
+        idle_json = json.dumps(
+            [{"runners": [{"id": 502, "name": "spot-ci-7-1", "status": "online", "busy": False, "labels": []}]}]
+        )
+        busy_json = json.dumps(
+            [{"runners": [{"id": 502, "name": "spot-ci-7-1", "status": "online", "busy": True, "labels": []}]}]
+        )
+        empty_json = json.dumps([{"runners": []}])
+        list_responses = [idle_json, busy_json, idle_json, empty_json]
+        del_attempts = {"n": 0}
+
+        def fake_run_cmd(argv, timeout=120):
+            if argv[:2] == ["gh", "api"] and "-X" not in argv:
+                return subprocess.CompletedProcess(argv, 0, stdout=list_responses.pop(0), stderr="")
+            del_attempts["n"] += 1
+            if del_attempts["n"] == 1:
+                return subprocess.CompletedProcess(
+                    argv,
+                    1,
+                    stdout="",
+                    stderr="gh: Runner is currently running a job (HTTP 422)",
+                )
+            return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+
+        with (
+            mock.patch.object(spot_gcp, "resolve_gcp_project", return_value="demo-project"),
+            mock.patch.object(spot_gcp, "list_gcp_instances", return_value=self._sample_live(["spot-ci-7"])),
+            mock.patch.object(spot_gcp, "_delete_instance_via_rest", return_value={"status": "DONE"}) as del_mock,
+            mock.patch.object(spot_gcp, "load_ledger", return_value={"instances": {}, "accrued_spend_usd": 0.0}),
+            mock.patch.object(spot_gcp, "save_ledger"),
+            mock.patch.object(spot_gcp, "update_host_registry_entry"),
+            mock.patch.object(spot_gcp, "_prune_ssh_config_aliases"),
+            mock.patch.object(spot_gcp, "cleanup_ssh_known_hosts"),
+            mock.patch.object(spot_gcp, "summarize_budget", return_value={}),
+            mock.patch.object(spot_gcp.time, "monotonic", side_effect=[0.0, 0.2]),
+            mock.patch.object(spot_gcp.time, "sleep") as sleep_mock,
+            mock.patch.object(spot_gcp, "_run_cmd", side_effect=fake_run_cmd),
+        ):
+            res = spot_gcp.terminate_gcp_spot_instances(
+                names=["spot-ci-7"],
+                deregister_github_runners=True,
+                github_org="example-org",
+                drain_timeout_seconds=10,
+                force_deregister_busy=False,
+                confirm=True,
+            )
+
+        self.assertEqual(res["status"], "terminated")
+        self.assertEqual(sleep_mock.call_count, 1)
+        self.assertEqual(del_mock.call_count, 1)
+        self.assertEqual(res["github_runner_cleanup"]["deregistered"], ["spot-ci-7-1"])
+        self.assertEqual(res["github_runner_cleanup"]["skipped_busy"], [])
+        self.assertEqual(res["github_runner_cleanup"]["errors"], [])
+
+    def test_pending_deletion_retry_settles_already_gone_ledger_entry(self):
+        ledger = {
+            "accrued_spend_usd": 0.0,
+            "instances": {
+                "spot-ci-8": {
+                    "status": "running",
+                    "hourly_usd": 0.6,
+                    "launched_at": "2026-12-26T20:00:00Z",
+                }
+            },
+        }
+        empty_json = json.dumps([{"runners": []}])
+        with (
+            mock.patch.object(spot_gcp, "resolve_gcp_project", return_value="demo-project"),
+            mock.patch.object(spot_gcp, "list_gcp_instances", return_value=self._sample_live([])),
+            mock.patch.object(spot_gcp, "load_ledger", return_value=ledger),
+            mock.patch.object(spot_gcp, "save_ledger") as save_mock,
+            mock.patch.object(spot_gcp, "update_host_registry_entry"),
+            mock.patch.object(spot_gcp, "_prune_ssh_config_aliases"),
+            mock.patch.object(spot_gcp, "cleanup_ssh_known_hosts"),
+            mock.patch.object(
+                spot_gcp,
+                "_run_cmd",
+                return_value=subprocess.CompletedProcess(["gh"], 0, stdout=empty_json, stderr=""),
+            ),
+        ):
+            res = spot_gcp.terminate_gcp_spot_instances(
+                names=["spot-ci-8"],
+                deregister_github_runners=True,
+                github_org="example-org",
+                confirm=True,
+            )
+
+        self.assertEqual(res["status"], "terminated")
+        self.assertEqual(res["already_gone"], ["spot-ci-8"])
+        self.assertEqual(save_mock.call_count, 1)
+        self.assertEqual(ledger["instances"]["spot-ci-8"]["status"], "terminated")
+        self.assertEqual(res["budget"]["active_managed_count"], 0)
+        self.assertEqual(res["budget"]["active_hourly_burn_usd"], 0.0)
+        self.assertGreater(res["budget"]["accrued_spend_usd"], 0.0)
+
 
 if __name__ == "__main__":
     unittest_main()
