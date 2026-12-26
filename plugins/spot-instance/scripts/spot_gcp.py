@@ -3242,7 +3242,7 @@ def build_startup_script(
                     'if [ -n "$BUILD_HOME" ] && [ -d "$BUILD_HOME" ]; then',
                     f'  su - "$BUILD_USER" -c \'set -e; export RUSTC_WRAPPER=""; export PATH="$HOME/.cargo/bin:$PATH"; '
                     f'if [ ! -x "$HOME/.cargo/bin/rustup" ]; then curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y -q --default-toolchain {default_tc} --profile minimal; fi; '
-                    + (f'for tc in {tcs_str}; do rustup toolchain install -q --profile minimal "$tc"; ' + (f'rustup component add --toolchain "$tc" {comp_str} || true; ' if comp_str else '') + 'done; ' if tcs_str else '')
+                    + (f'for tc in {tcs_str}; do rustup toolchain install --profile minimal "$tc"; ' + (f'rustup component add --toolchain "$tc" {comp_str} || true; ' if comp_str else '') + 'done; ' if tcs_str else '')
                     + (f'rustup default {default_tc}; ' if all_tcs else '')
                     + (f'if echo " {tcs_str} " | grep -q " nightly "; then rustup component add --toolchain nightly {nightly_comp_str} || true; fi; ' if nightly_comp_str else '')
                     + (f'rustup target add --toolchain {default_tc} {targets_str} || true; ' if (all_tcs and targets_str) else '')

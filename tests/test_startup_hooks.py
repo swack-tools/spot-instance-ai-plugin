@@ -46,3 +46,10 @@ class StartupHooks(unittest.TestCase):
             result = subprocess.run(["bash"], input="logger(){ :; }\n" + block + "\nexit 0\n",
                                     text=True, capture_output=True)
             self.assertEqual(result.returncode, expected, result.stderr)
+
+    def test_rustup_toolchain_install_omits_quiet_flag(self):
+        script = spot_gcp.build_startup_script(
+            build_farm_config={"rust_toolchain": "1.100.0", "extra_toolchains": ["stable", "nightly"]}
+        )
+        self.assertIn('rustup toolchain install --profile minimal "$tc"', script)
+        self.assertNotIn("rustup toolchain install -q", script)
