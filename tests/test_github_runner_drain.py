@@ -1052,6 +1052,100 @@ class GithubRunnerDrainTests(TestCase):
         )
         self.assertIn("spot-vm:$(hostname)", startup)
 
+    def test_batch_terminate_preserves_all_possible_owners_of_ambiguous_busy_runner(self):
+        runners_json = json.dumps(
+            [{"runners": [{"id": 901, "name": "spot-ci-1", "status": "online", "busy": True, "labels": []}]}]
+        )
+        calls: list[list[str]] = []
+
+        def fake_run_cmd(argv, timeout=120):
+            calls.append(argv)
+            return subprocess.CompletedProcess(argv, 0, stdout=runners_json, stderr="")
+
+        with (
+            mock.patch.object(spot_gcp, "resolve_gcp_project", return_value="demo-project"),
+            mock.patch.object(
+                spot_gcp,
+                "list_gcp_instances",
+                return_value=self._sample_live(["spot-ci", "spot-ci-1"]),
+            ),
+            mock.patch.object(spot_gcp, "_delete_instance_via_rest", return_value={"status": "DONE"}) as del_mock,
+            mock.patch.object(spot_gcp, "load_ledger", return_value={"instances": {}, "accrued_spend_usd": 0.0}),
+            mock.patch.object(spot_gcp, "save_ledger") as save_mock,
+            mock.patch.object(spot_gcp, "update_host_registry_entry") as reg_mock,
+            mock.patch.object(spot_gcp, "_prune_ssh_config_aliases") as ssh_mock,
+            mock.patch.object(spot_gcp, "cleanup_ssh_known_hosts"),
+            mock.patch.object(spot_gcp, "summarize_budget", return_value={}),
+            mock.patch.object(spot_gcp, "_run_cmd", side_effect=fake_run_cmd),
+        ):
+            res = spot_gcp.terminate_gcp_spot_instances(
+                names=["spot-ci", "spot-ci-1"],
+                deregister_github_runners=True,
+                github_org="example-org",
+                force_deregister_busy=False,
+                confirm=True,
+            )
+
+        self.assertEqual(res["status"], "skipped_busy")
+        self.assertEqual(res["deleted"], [])
+        self.assertEqual(res["skipped_busy_vms"], ["spot-ci", "spot-ci-1"])
+        cleanup = res["github_runner_cleanup"]
+        self.assertEqual(cleanup["skipped_busy"], ["spot-ci-1"])
+        self.assertEqual(cleanup["deregistered"], [])
+        self.assertEqual(cleanup["matched"][0]["candidate_vms"], ["spot-ci", "spot-ci-1"])
+        self.assertTrue(cleanup["matched"][0]["ambiguous"])
+        self.assertEqual(del_mock.call_count, 0)
+        self.assertEqual(save_mock.call_count, 0)
+        self.assertEqual(reg_mock.call_count, 0)
+        self.assertEqual(ssh_mock.call_count, 0)
+        self.assertFalse(any("-X" in c and "DELETE" in c for c in calls))
+
+    def test_batch_terminate_sweeps_idle_ambiguous_runner_after_both_owners_deleted(self):
+        runners_json = json.dumps(
+            [{"runners": [{"id": 902, "name": "spot-ci-1", "status": "online", "busy": False, "labels": []}]}]
+        )
+        events: list[str] = []
+
+        def fake_delete_rest(proj, zone, name, non_autodelete_disks=None):
+            events.append(f"vm_del:{name}")
+            return {"status": "DONE"}
+
+        def fake_run_cmd(argv, timeout=120):
+            if "-X" in argv and "DELETE" in argv:
+                events.append(f"runner_del:{argv[-1].rsplit('/', 1)[-1]}")
+                return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+            events.append("runner_list")
+            return subprocess.CompletedProcess(argv, 0, stdout=runners_json, stderr="")
+
+        with (
+            mock.patch.object(spot_gcp, "resolve_gcp_project", return_value="demo-project"),
+            mock.patch.object(
+                spot_gcp,
+                "list_gcp_instances",
+                return_value=self._sample_live(["spot-ci", "spot-ci-1"]),
+            ),
+            mock.patch.object(spot_gcp, "_delete_instance_via_rest", side_effect=fake_delete_rest),
+            mock.patch.object(spot_gcp, "load_ledger", return_value={"instances": {}, "accrued_spend_usd": 0.0}),
+            mock.patch.object(spot_gcp, "save_ledger"),
+            mock.patch.object(spot_gcp, "update_host_registry_entry"),
+            mock.patch.object(spot_gcp, "_prune_ssh_config_aliases"),
+            mock.patch.object(spot_gcp, "cleanup_ssh_known_hosts"),
+            mock.patch.object(spot_gcp, "summarize_budget", return_value={}),
+            mock.patch.object(spot_gcp, "_run_cmd", side_effect=fake_run_cmd),
+        ):
+            res = spot_gcp.terminate_gcp_spot_instances(
+                names=["spot-ci", "spot-ci-1"],
+                deregister_github_runners=True,
+                github_org="example-org",
+                confirm=True,
+            )
+
+        self.assertEqual(res["status"], "terminated")
+        self.assertEqual([d["name"] for d in res["deleted"]], ["spot-ci", "spot-ci-1"])
+        self.assertEqual(res["github_runner_cleanup"]["deregistered"], ["spot-ci-1"])
+        # Ambiguous runner must NOT be deleted until both candidate VMs are deleted.
+        self.assertEqual(events, ["runner_list", "vm_del:spot-ci", "vm_del:spot-ci-1", "runner_list", "runner_del:902"])
+
 
 if __name__ == "__main__":
     unittest_main()

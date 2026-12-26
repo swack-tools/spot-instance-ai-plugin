@@ -5142,44 +5142,54 @@ def _classify_runner_vm_ownership(
     runner: dict[str, Any],
     vm_names: list[str],
     exclude_vm_names: set[str] | None = None,
-) -> tuple[str, str | None]:
-    """Classify runner ownership as ('owned'|'ambiguous'|'none', matched_vm_or_none)."""
-    rname = str(runner.get("name") or "")
+    *,
+    allow_multi_target_owned: bool = False,
+) -> tuple[str, list[str]]:
+    """Classify runner ownership as ('owned'|'ambiguous'|'none', candidate_target_vms)."""
     labels = {
         str(lb.get("name") or "")
         for lb in (runner.get("labels") or [])
         if isinstance(lb, dict)
     }
-    vm_set = {vm for vm in vm_names if vm}
+    unique_targets = list(dict.fromkeys(vm for vm in vm_names if vm))
+    vm_set = set(unique_targets)
     other_vms = [ov for ov in (exclude_vm_names or ()) if ov and ov not in vm_set]
 
     explicit_vms = {lb[len("spot-vm:"):] for lb in labels if lb.startswith("spot-vm:") and lb[len("spot-vm:"):]}
     if explicit_vms:
-        target_explicit = [vm for vm in vm_names if vm and vm in explicit_vms]
+        target_explicit = [vm for vm in unique_targets if vm in explicit_vms]
         other_explicit = [ov for ov in other_vms if ov in explicit_vms]
-        if target_explicit and not other_explicit and explicit_vms.issubset(vm_set):
-            return "owned", max(target_explicit, key=len)
+        if (
+            target_explicit
+            and not other_explicit
+            and explicit_vms.issubset(vm_set)
+            and (len(target_explicit) == 1 or allow_multi_target_owned)
+        ):
+            return "owned", target_explicit
         if target_explicit:
-            return "ambiguous", max(target_explicit, key=len)
-        return "none", None
+            return "ambiguous", target_explicit
+        return "none", []
 
-    target_labeled = [vm for vm in vm_names if vm and vm in labels]
+    target_labeled = [vm for vm in unique_targets if vm in labels]
     other_labeled = [ov for ov in other_vms if ov in labels]
     if target_labeled or other_labeled:
-        if target_labeled and not other_labeled:
-            return "owned", max(target_labeled, key=len)
-        if other_labeled and not target_labeled:
-            return "none", None
-        return "ambiguous", max(target_labeled, key=len)
+        if (
+            target_labeled
+            and not other_labeled
+            and (len(target_labeled) == 1 or allow_multi_target_owned)
+        ):
+            return "owned", target_labeled
+        if target_labeled:
+            return "ambiguous", target_labeled
+        return "none", []
 
-    target_matches = [vm for vm in vm_names if vm and _runner_matches_single_vm(runner, vm)]
+    target_matches = [vm for vm in unique_targets if _runner_matches_single_vm(runner, vm)]
     if not target_matches:
-        return "none", None
-    best_target = max(target_matches, key=lambda vm: (2 if rname == vm else 1, len(vm)))
+        return "none", []
     other_matches = [ov for ov in other_vms if _runner_matches_single_vm(runner, ov)]
-    if not other_matches:
-        return "owned", best_target
-    return "ambiguous", best_target
+    if not other_matches and (len(target_matches) == 1 or allow_multi_target_owned):
+        return "owned", target_matches
+    return "ambiguous", target_matches
 
 
 def _matched_vm_for_runner(
@@ -5188,8 +5198,8 @@ def _matched_vm_for_runner(
     exclude_vm_names: set[str] | None = None,
 ) -> str | None:
     """Return matched VM name only when ownership is unambiguous; None otherwise."""
-    state, vm = _classify_runner_vm_ownership(runner, vm_names, exclude_vm_names=exclude_vm_names)
-    return vm if state == "owned" else None
+    state, vms = _classify_runner_vm_ownership(runner, vm_names, exclude_vm_names=exclude_vm_names)
+    return vms[0] if state == "owned" and len(vms) == 1 else None
 
 
 def _runner_matches_vm(
@@ -5262,6 +5272,7 @@ def _deregister_github_runners_for_vms(
     dry_run: bool = False,
     poll_interval_seconds: float = 5.0,
     exclude_vm_names: set[str] | None = None,
+    allow_multi_target_delete: bool = False,
 ) -> dict[str, Any]:
     """Match, optionally drain, and deregister org GitHub Actions runners hosted on target VMs."""
     org = (github_org or "").strip()
@@ -5316,16 +5327,21 @@ def _deregister_github_runners_for_vms(
     def _collect_matches(
         runners_list: list[dict[str, Any]],
     ) -> tuple[
-        list[tuple[dict[str, Any], str]],
-        list[tuple[dict[str, Any], str]],
-        list[tuple[dict[str, Any], str]],
+        list[tuple[dict[str, Any], list[str]]],
+        list[tuple[dict[str, Any], list[str]]],
+        list[tuple[dict[str, Any], list[str]]],
     ]:
-        idle_pairs: list[tuple[dict[str, Any], str]] = []
-        busy_pairs: list[tuple[dict[str, Any], str]] = []
-        ambiguous_busy_pairs: list[tuple[dict[str, Any], str]] = []
+        idle_pairs: list[tuple[dict[str, Any], list[str]]] = []
+        busy_pairs: list[tuple[dict[str, Any], list[str]]] = []
+        ambiguous_busy_pairs: list[tuple[dict[str, Any], list[str]]] = []
         for r in runners_list:
-            state, owner_vm = _classify_runner_vm_ownership(r, vm_names, exclude_vm_names=exclude_vm_names)
-            if state == "none" or not owner_vm:
+            state, owner_vms = _classify_runner_vm_ownership(
+                r,
+                vm_names,
+                exclude_vm_names=exclude_vm_names,
+                allow_multi_target_owned=allow_multi_target_delete,
+            )
+            if state == "none" or not owner_vms:
                 continue
             rname = str(r.get("name") or "")
             rid = r.get("id")
@@ -5338,10 +5354,11 @@ def _deregister_github_runners_for_vms(
                         "name": rname,
                         "status": str(r.get("status") or ""),
                         "busy": True,
-                        "vm": owner_vm,
+                        "vm": owner_vms[0],
+                        "candidate_vms": list(owner_vms),
                         "ambiguous": True,
                     }
-                    ambiguous_busy_pairs.append((r, owner_vm))
+                    ambiguous_busy_pairs.append((r, owner_vms))
                 elif rkey in matched_by_key:
                     matched_by_key[rkey]["status"] = str(r.get("status") or "")
                     matched_by_key[rkey]["busy"] = bool(r.get("busy"))
@@ -5351,33 +5368,35 @@ def _deregister_github_runners_for_vms(
                 "name": rname,
                 "status": str(r.get("status") or ""),
                 "busy": bool(r.get("busy")),
-                "vm": owner_vm,
+                "vm": owner_vms[0],
             }
+            if len(owner_vms) > 1:
+                matched_by_key[rkey]["candidate_vms"] = list(owner_vms)
             if rkey in deleted_keys:
                 continue
             if is_busy_online:
-                busy_pairs.append((r, owner_vm))
+                busy_pairs.append((r, owner_vms))
             else:
-                idle_pairs.append((r, owner_vm))
+                idle_pairs.append((r, owner_vms))
         return idle_pairs, busy_pairs, ambiguous_busy_pairs
 
     def _delete_idle_pairs(
-        idle_list: list[tuple[dict[str, Any], str]],
-    ) -> list[tuple[dict[str, Any], str]]:
+        idle_list: list[tuple[dict[str, Any], list[str]]],
+    ) -> list[tuple[dict[str, Any], list[str]]]:
         """Delete idle runners; recheck failures so runners that turned busy during DELETE enter drain/preservation."""
-        failures: list[tuple[dict[str, Any], str, str]] = []
-        for r, owner_vm in idle_list:
+        failures: list[tuple[dict[str, Any], list[str], str]] = []
+        for r, owner_vms in idle_list:
             outcome, err_msg = _delete_runner(r, deleted_keys)
             if outcome == "failed":
-                failures.append((r, owner_vm, err_msg or "unknown error"))
+                failures.append((r, owner_vms, err_msg or "unknown error"))
         if not failures:
             return []
 
         fresh_runners, relist_err = _list_github_org_runners(org, github_host=host_arg)
-        newly_busy: list[tuple[dict[str, Any], str]] = []
+        newly_busy: list[tuple[dict[str, Any], list[str]]] = []
         if relist_err:
             summary["errors"].append(relist_err)
-            for r, owner_vm, err_msg in failures:
+            for r, owner_vms, err_msg in failures:
                 rname = str(r.get("name") or "")
                 rid = r.get("id")
                 rkey = rid if rid is not None else ("name", rname)
@@ -5385,14 +5404,14 @@ def _deregister_github_runners_for_vms(
                 if any(tok in low for tok in ("running a job", "busy", "422", "unprocessable")):
                     if rkey in matched_by_key:
                         matched_by_key[rkey]["busy"] = True
-                    newly_busy.append((r, owner_vm))
+                    newly_busy.append((r, owner_vms))
                 else:
                     summary["errors"].append(f"{rname} ({rid}): {err_msg}")
             return newly_busy
 
         fresh_by_id = {fr.get("id"): fr for fr in fresh_runners if fr.get("id") is not None}
         fresh_by_name = {str(fr.get("name") or ""): fr for fr in fresh_runners if fr.get("name")}
-        for r, owner_vm, err_msg in failures:
+        for r, owner_vms, err_msg in failures:
             rname = str(r.get("name") or "")
             rid = r.get("id")
             rkey = rid if rid is not None else ("name", rname)
@@ -5401,33 +5420,36 @@ def _deregister_github_runners_for_vms(
                 deleted_keys.add(rkey)
                 continue
             if fr.get("status") == "online" and bool(fr.get("busy")):
-                matched_by_key[rkey] = {
+                entry: dict[str, Any] = {
                     "id": fr.get("id"),
                     "name": str(fr.get("name") or rname),
                     "status": "online",
                     "busy": True,
-                    "vm": owner_vm,
+                    "vm": owner_vms[0],
                 }
-                newly_busy.append((fr, owner_vm))
+                if len(owner_vms) > 1:
+                    entry["candidate_vms"] = list(owner_vms)
+                matched_by_key[rkey] = entry
+                newly_busy.append((fr, owner_vms))
             else:
                 summary["errors"].append(f"{rname} ({rid}): {err_msg}")
         return newly_busy
 
     def _merge_busy_pairs(
-        existing: list[tuple[dict[str, Any], str]],
-        extra: list[tuple[dict[str, Any], str]],
-    ) -> list[tuple[dict[str, Any], str]]:
+        existing: list[tuple[dict[str, Any], list[str]]],
+        extra: list[tuple[dict[str, Any], list[str]]],
+    ) -> list[tuple[dict[str, Any], list[str]]]:
         if not extra:
             return existing
-        merged: list[tuple[dict[str, Any], str]] = []
+        merged: list[tuple[dict[str, Any], list[str]]] = []
         seen_keys: set[Any] = set()
-        for r, owner_vm in existing + extra:
+        for r, owner_vms in existing + extra:
             rname = str(r.get("name") or "")
             rid = r.get("id")
             rkey = rid if rid is not None else ("name", rname)
             if rkey not in seen_keys:
                 seen_keys.add(rkey)
-                merged.append((r, owner_vm))
+                merged.append((r, owner_vms))
         return merged
 
     runners, list_err = _list_github_org_runners(org, github_host=host_arg)
@@ -5457,7 +5479,7 @@ def _deregister_github_runners_for_vms(
             busy_pairs = _merge_busy_pairs(busy_pairs, _delete_idle_pairs(idle_pairs))
 
     skipped_busy_vms_set: set[str] = set()
-    for r, owner_vm in busy_pairs:
+    for r, owner_vms in busy_pairs:
         rname = str(r.get("name") or "")
         rid = r.get("id")
         if force_deregister_busy:
@@ -5467,13 +5489,13 @@ def _deregister_github_runners_for_vms(
         else:
             if rname and rname not in summary["skipped_busy"]:
                 summary["skipped_busy"].append(rname)
-            skipped_busy_vms_set.add(owner_vm)
-    for r, owner_vm in ambiguous_busy_pairs:
+            skipped_busy_vms_set.update(owner_vms)
+    for r, owner_vms in ambiguous_busy_pairs:
         rname = str(r.get("name") or "")
         if not force_deregister_busy:
             if rname and rname not in summary["skipped_busy"]:
                 summary["skipped_busy"].append(rname)
-            skipped_busy_vms_set.add(owner_vm)
+            skipped_busy_vms_set.update(owner_vms)
 
     summary["matched"] = list(matched_by_key.values())
     summary["skipped_busy_vms"] = sorted(skipped_busy_vms_set)
@@ -5706,6 +5728,7 @@ def terminate_gcp_spot_instances(
                     force_deregister_busy=force_deregister_busy,
                     dry_run=False,
                     exclude_vm_names=other_live_vms | preserved_set,
+                    allow_multi_target_delete=True,
                 )
                 _merge_gh_cleanup(gh_cleanup, post_cleanup, preserved_busy_vms=preserved_busy_vms)
         skipped_res: dict[str, Any] = {
@@ -5840,6 +5863,7 @@ def terminate_gcp_spot_instances(
                 force_deregister_busy=force_deregister_busy,
                 dry_run=False,
                 exclude_vm_names=other_live_vms | preserved_set,
+                allow_multi_target_delete=not pending_deletions,
             )
             _merge_gh_cleanup(gh_cleanup, post_cleanup, preserved_busy_vms=preserved_busy_vms)
 
