@@ -70,7 +70,7 @@ from spot_providers import (  # noqa: E402
 
 APP_URI = "ui://spot-instance/dashboard.html"
 SERVER_NAME = "spot-instance"
-SERVER_VERSION = "1.0.0"
+SERVER_VERSION = "1.0.1"
 
 _SSHD_CONFIG_SCHEMA: dict[str, Any] = {
     "type": "object",

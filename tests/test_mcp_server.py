@@ -63,7 +63,7 @@ class McpServerTests(unittest.TestCase):
             {"jsonrpc": "2.0", "id": 13, "method": "tools/call", "params": {"name": "spot_ops_telemetry", "arguments": {"instance_name": "all"}}},
         ])
         by_id = {r["id"]: r["result"] for r in resps}
-        self.assertEqual(by_id[1]["serverInfo"]["version"], "1.0.0")
+        self.assertEqual(by_id[1]["serverInfo"]["version"], "1.0.1")
         tools = {t["name"]: t for t in by_id[2]["tools"]}
         self.assertEqual(len(tools), 17)
         self.assertIn("spot_sweep_disks", tools)

@@ -1,6 +1,6 @@
 {
   "name": "spot-instance",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Manage GCP Spot VMs with quick launch and parallel delete, native SSH and dynamic sshd configs, live observability, and AMD64 + ARM64 deal ranking.",
   "author": {
     "name": "swackhamer",

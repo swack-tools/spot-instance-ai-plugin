@@ -24,7 +24,7 @@ class PackagingTests(unittest.TestCase):
             expected = {
                 "spot-instance-agy-cli.zip",
                 "spot-instance-agy-desktop.plugin",
-                "spot-instance-1.0.0.tar.gz",
+                "spot-instance-1.0.1.tar.gz",
                 "spot-instance-claude-cli.zip",
                 "spot-instance-claude-desktop.zip",
                 "spot-instance-claude-desktop.mcpb",
@@ -54,13 +54,13 @@ class PackagingTests(unittest.TestCase):
 
     def test_prerelease_version_override(self) -> None:
         with tempfile.TemporaryDirectory() as d:
-            checksums = package_release.build_release(Path(d), version_override="1.0.0-nightly.1")
-            self.assertIn("spot-instance-1.0.0-nightly.1.tar.gz", checksums)
-            self.assertNotIn("spot-instance-1.0.0.tar.gz", checksums)
+            checksums = package_release.build_release(Path(d), version_override="1.0.1-nightly.1")
+            self.assertIn("spot-instance-1.0.1-nightly.1.tar.gz", checksums)
+            self.assertNotIn("spot-instance-1.0.1.tar.gz", checksums)
 
             with zipfile.ZipFile(Path(d) / "spot-instance-claude-desktop.mcpb") as zf:
                 mcpb_manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
-                self.assertEqual(mcpb_manifest["version"], "1.0.0-nightly.1")
+                self.assertEqual(mcpb_manifest["version"], "1.0.1-nightly.1")
 
 
 if __name__ == "__main__":
