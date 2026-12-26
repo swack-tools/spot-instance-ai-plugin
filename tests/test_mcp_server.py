@@ -1986,36 +1986,10 @@ class McpServerTests(unittest.TestCase):
             {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "spot_budget", "arguments": {"action": "update_billing_settings", "autopay_day": 10, "ai_ultra_grant_day": 18}}},
             {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "spot_budget", "arguments": {"action": "delete_credit", "credit_id": "c-demo"}}},
         ]
-        resps = []
-        with tempfile.TemporaryDirectory() as tmp:
-            env = dict(os.environ)
-            env["PYTHONDONTWRITEBYTECODE"] = "1"
-            env["SPOT_DATA_DIR"] = tmp
-            env["SPOT_SSH_DIR"] = tmp
-            env["SPOT_DEMO_MODE"] = "true"
-            proc = subprocess.Popen(
-                [sys.executable, "-B", str(SERVER), "--data-dir", tmp],
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                env=env,
-            )
-            try:
-                assert proc.stdin is not None and proc.stdout is not None
-                for req in requests:
-                    proc.stdin.write(json.dumps(req) + "\n")
-                    proc.stdin.flush()
-                    line = proc.stdout.readline()
-                    if not line:
-                        self.fail(proc.stderr.read() if proc.stderr else "EOF from MCP server")
-                    resps.append(json.loads(line))
-                proc.stdin.close()
-                rc = proc.wait(timeout=10)
-                self.assertEqual(rc, 0, proc.stderr.read() if proc.stderr else "")
-            finally:
-                if proc.poll() is None:
-                    proc.kill()
+        # Pipeline dependent requests so the server must preserve billing order.
+        requests.append({**requests[0], "id": 5})
+        resps = _rpc_session(requests, env_extra={"SPOT_DEMO_MODE": "true"})
+        self.assertEqual([r["id"] for r in resps], [1, 2, 3, 4, 5])
         by_id = {r["id"]: r["result"]["structuredContent"] for r in resps}
         self.assertEqual(by_id[1]["mode"], "billing")
         self.assertEqual(by_id[1]["source"], "demo")
@@ -2023,7 +1997,12 @@ class McpServerTests(unittest.TestCase):
         self.assertGreaterEqual(by_id[2]["credits"]["rollover_remaining_usd"], 35.0)
         self.assertEqual(by_id[3]["settings"]["autopay_day"], 10)
         self.assertEqual(by_id[3]["credits"]["effective_grant_day"], 18)
-        self.assertFalse(any(g["id"] == "c-demo" for g in by_id[4]["credits"]["grants"]))
+        self.assertTrue(any(g["id"] == "c-demo" for g in by_id[3]["credits"]["grants"]))
+        for request_id in (4, 5):
+            report = by_id[request_id]
+            self.assertEqual(report["settings"]["autopay_day"], 10)
+            self.assertEqual(report["credits"]["effective_grant_day"], 18)
+            self.assertFalse(any(g["id"] == "c-demo" for g in report["credits"]["grants"]))
 
 
 if __name__ == "__main__":
