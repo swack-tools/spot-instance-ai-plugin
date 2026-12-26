@@ -922,7 +922,7 @@ class GithubRunnerDrainTests(TestCase):
 
         self.assertEqual(res["status"], "terminated")
         self.assertEqual(res["github_runner_cleanup"]["host"], "ghe.example.com")
-        self.assertTrue(len(calls) >= 2)
+        self.assertGreaterEqual(len(calls), 2)
         for cmd in calls:
             self.assertEqual(cmd[:4], ["gh", "api", "--hostname", "ghe.example.com"])
 
@@ -934,6 +934,123 @@ class GithubRunnerDrainTests(TestCase):
                 github_host="ghe.example.com:8443/bad",
                 confirm=False,
             )
+
+    def test_ambiguous_busy_runner_preserves_target_vm_without_deleting_runner(self):
+        runners_json = json.dumps(
+            [{"runners": [{"id": 701, "name": "spot-ci-1", "status": "online", "busy": True, "labels": []}]}]
+        )
+        calls: list[list[str]] = []
+
+        def fake_run_cmd(argv, timeout=120):
+            calls.append(argv)
+            return subprocess.CompletedProcess(argv, 0, stdout=runners_json, stderr="")
+
+        with (
+            mock.patch.object(spot_gcp, "resolve_gcp_project", return_value="demo-project"),
+            mock.patch.object(
+                spot_gcp,
+                "list_gcp_instances",
+                return_value=self._sample_live(["spot-ci", "spot-ci-1"]),
+            ),
+            mock.patch.object(spot_gcp, "_delete_instance_via_rest", return_value={"status": "DONE"}) as del_mock,
+            mock.patch.object(spot_gcp, "load_ledger", return_value={"instances": {}, "accrued_spend_usd": 0.0}),
+            mock.patch.object(spot_gcp, "save_ledger") as save_mock,
+            mock.patch.object(spot_gcp, "update_host_registry_entry") as reg_mock,
+            mock.patch.object(spot_gcp, "_prune_ssh_config_aliases") as ssh_mock,
+            mock.patch.object(spot_gcp, "cleanup_ssh_known_hosts"),
+            mock.patch.object(spot_gcp, "summarize_budget", return_value={}),
+            mock.patch.object(spot_gcp, "_run_cmd", side_effect=fake_run_cmd),
+        ):
+            res = spot_gcp.terminate_gcp_spot_instances(
+                names=["spot-ci"],
+                deregister_github_runners=True,
+                github_org="example-org",
+                force_deregister_busy=False,
+                confirm=True,
+            )
+
+        self.assertEqual(res["status"], "skipped_busy")
+        self.assertEqual(res["deleted"], [])
+        self.assertEqual(res["skipped_busy_vms"], ["spot-ci"])
+        cleanup = res["github_runner_cleanup"]
+        self.assertEqual(cleanup["skipped_busy"], ["spot-ci-1"])
+        self.assertEqual(cleanup["deregistered"], [])
+        self.assertTrue(cleanup["matched"][0]["ambiguous"])
+        self.assertEqual(del_mock.call_count, 0)
+        self.assertEqual(save_mock.call_count, 0)
+        self.assertEqual(reg_mock.call_count, 0)
+        self.assertEqual(ssh_mock.call_count, 0)
+        self.assertFalse(any("-X" in c and "DELETE" in c for c in calls))
+
+    def test_explicit_spot_vm_label_disambiguates_sibling_runner_ownership(self):
+        runners_payload = [
+            {
+                "runners": [
+                    {
+                        "id": 801,
+                        "name": "spot-ci-1",
+                        "status": "online",
+                        "busy": False,
+                        "labels": [{"name": "spot-vm:spot-ci"}],
+                    },
+                    {
+                        "id": 802,
+                        "name": "spot-ci-1-1",
+                        "status": "online",
+                        "busy": True,
+                        "labels": [{"name": "spot-vm:spot-ci-1"}],
+                    },
+                ]
+            }
+        ]
+        empty_json = json.dumps([{"runners": []}])
+        list_responses = [json.dumps(runners_payload), empty_json]
+        calls: list[list[str]] = []
+
+        def fake_run_cmd(argv, timeout=120):
+            calls.append(argv)
+            if "-X" not in argv:
+                return subprocess.CompletedProcess(argv, 0, stdout=list_responses.pop(0), stderr="")
+            return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+
+        with (
+            mock.patch.object(spot_gcp, "resolve_gcp_project", return_value="demo-project"),
+            mock.patch.object(
+                spot_gcp,
+                "list_gcp_instances",
+                return_value=self._sample_live(["spot-ci", "spot-ci-1"]),
+            ),
+            mock.patch.object(spot_gcp, "_delete_instance_via_rest", return_value={"status": "DONE"}) as del_mock,
+            mock.patch.object(spot_gcp, "load_ledger", return_value={"instances": {}, "accrued_spend_usd": 0.0}),
+            mock.patch.object(spot_gcp, "save_ledger"),
+            mock.patch.object(spot_gcp, "update_host_registry_entry"),
+            mock.patch.object(spot_gcp, "_prune_ssh_config_aliases"),
+            mock.patch.object(spot_gcp, "cleanup_ssh_known_hosts"),
+            mock.patch.object(spot_gcp, "summarize_budget", return_value={}),
+            mock.patch.object(spot_gcp, "_run_cmd", side_effect=fake_run_cmd),
+        ):
+            res = spot_gcp.terminate_gcp_spot_instances(
+                names=["spot-ci"],
+                deregister_github_runners=True,
+                github_org="example-org",
+                confirm=True,
+            )
+
+        self.assertEqual(res["status"], "terminated")
+        self.assertEqual([d["name"] for d in res["deleted"]], ["spot-ci"])
+        del_mock.assert_called_once_with("demo-project", "us-central1-a", "spot-ci", non_autodelete_disks=[])
+        cleanup = res["github_runner_cleanup"]
+        self.assertEqual(cleanup["deregistered"], ["spot-ci-1"])
+        self.assertEqual(cleanup["skipped_busy"], [])
+        delete_calls = [c for c in calls if "-X" in c and "DELETE" in c]
+        self.assertEqual(len(delete_calls), 1)
+        self.assertTrue(delete_calls[0][-1].endswith("/801"))
+
+        startup = spot_gcp.build_startup_script(
+            arch="amd64",
+            github_runner={"target": "example-org", "token_secret_name": "gh-tok"},
+        )
+        self.assertIn("spot-vm:$(hostname)", startup)
 
 
 if __name__ == "__main__":
