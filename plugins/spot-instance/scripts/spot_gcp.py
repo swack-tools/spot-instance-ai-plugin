@@ -3436,6 +3436,8 @@ def build_startup_script(
         ephemeral = bool(github_runner.get("ephemeral", True))
         raw_labels = github_runner.get("labels")
         labels_list = [str(lb).strip() for lb in raw_labels if str(lb).strip()] if isinstance(raw_labels, list) and raw_labels else ["self-hosted", "linux", gh_arch, "spot"]
+        if not any(lb.startswith("spot-vm:") for lb in labels_list):
+            labels_list.append("spot-vm:$(hostname)")
         labels_str = ",".join(labels_list)
         runner_group = str(github_runner.get("runner_group") or "").strip()
         runner_version = str(github_runner.get("runner_version") or "latest").strip()
@@ -5077,6 +5079,517 @@ def _delete_instance_via_rest(
         raise
 
 
+GITHUB_ORG_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$")
+GITHUB_HOST_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$")
+
+
+def _extract_github_target_from_runner_cfg(
+    github_runner: dict[str, Any] | None,
+) -> tuple[str | None, str | None]:
+    """Return (org, hostname) when github_runner targets an org runner pool."""
+    if not isinstance(github_runner, dict):
+        return None, None
+    raw_url = str(github_runner.get("url") or "").strip().rstrip("/")
+    if raw_url:
+        parsed = urllib.parse.urlparse(raw_url)
+        host = (parsed.hostname or "").lower()
+        if (
+            parsed.scheme != "https"
+            or parsed.username
+            or parsed.password
+            or parsed.port is not None
+            or parsed.query
+            or parsed.fragment
+            or not host
+            or not GITHUB_HOST_RE.match(host)
+        ):
+            return None, None
+        parts = [p for p in parsed.path.split("/") if p]
+        if len(parts) == 1 and GITHUB_ORG_RE.match(parts[0]):
+            return parts[0], host
+        return None, None
+    raw_target = str(github_runner.get("target") or "").strip().strip("/")
+    if raw_target and "/" not in raw_target and GITHUB_ORG_RE.match(raw_target):
+        return raw_target, "github.com"
+    return None, None
+
+
+def _extract_github_org_from_runner_cfg(github_runner: dict[str, Any] | None) -> str | None:
+    """Return a GitHub organization slug when github_runner targets an org runner pool."""
+    return _extract_github_target_from_runner_cfg(github_runner)[0]
+
+
+_SLOT_SUFFIX_RE = re.compile(r"^(?:slot-?)?\d+$")
+
+
+def _runner_matches_single_vm(runner: dict[str, Any], vm_name: str) -> bool:
+    rname = str(runner.get("name") or "")
+    labels = {
+        str(lb.get("name") or "")
+        for lb in (runner.get("labels") or [])
+        if isinstance(lb, dict)
+    }
+    if rname == vm_name or vm_name in labels or f"spot-vm:{vm_name}" in labels:
+        return True
+    prefix = f"{vm_name}-"
+    if rname.startswith(prefix):
+        suffix = rname[len(prefix):]
+        return bool(_SLOT_SUFFIX_RE.match(suffix))
+    return False
+
+
+def _classify_runner_vm_ownership(
+    runner: dict[str, Any],
+    vm_names: list[str],
+    exclude_vm_names: set[str] | None = None,
+    *,
+    allow_multi_target_owned: bool = False,
+) -> tuple[str, list[str]]:
+    """Classify runner ownership as ('owned'|'ambiguous'|'none', candidate_target_vms)."""
+    labels = {
+        str(lb.get("name") or "")
+        for lb in (runner.get("labels") or [])
+        if isinstance(lb, dict)
+    }
+    unique_targets = list(dict.fromkeys(vm for vm in vm_names if vm))
+    vm_set = set(unique_targets)
+    other_vms = [ov for ov in (exclude_vm_names or ()) if ov and ov not in vm_set]
+
+    explicit_vms = {lb[len("spot-vm:"):] for lb in labels if lb.startswith("spot-vm:") and lb[len("spot-vm:"):]}
+    if explicit_vms:
+        target_explicit = [vm for vm in unique_targets if vm in explicit_vms]
+        other_explicit = [ov for ov in other_vms if ov in explicit_vms]
+        if (
+            target_explicit
+            and not other_explicit
+            and explicit_vms.issubset(vm_set)
+            and (len(target_explicit) == 1 or allow_multi_target_owned)
+        ):
+            return "owned", target_explicit
+        if target_explicit:
+            return "ambiguous", target_explicit
+        return "none", []
+
+    target_labeled = [vm for vm in unique_targets if vm in labels]
+    other_labeled = [ov for ov in other_vms if ov in labels]
+    if target_labeled or other_labeled:
+        if (
+            target_labeled
+            and not other_labeled
+            and (len(target_labeled) == 1 or allow_multi_target_owned)
+        ):
+            return "owned", target_labeled
+        if target_labeled:
+            return "ambiguous", target_labeled
+        return "none", []
+
+    target_matches = [vm for vm in unique_targets if _runner_matches_single_vm(runner, vm)]
+    if not target_matches:
+        return "none", []
+    other_matches = [ov for ov in other_vms if _runner_matches_single_vm(runner, ov)]
+    if not other_matches and (len(target_matches) == 1 or allow_multi_target_owned):
+        return "owned", target_matches
+    return "ambiguous", target_matches
+
+
+def _matched_vm_for_runner(
+    runner: dict[str, Any],
+    vm_names: list[str],
+    exclude_vm_names: set[str] | None = None,
+) -> str | None:
+    """Return matched VM name only when ownership is unambiguous; None otherwise."""
+    state, vms = _classify_runner_vm_ownership(runner, vm_names, exclude_vm_names=exclude_vm_names)
+    return vms[0] if state == "owned" and len(vms) == 1 else None
+
+
+def _runner_matches_vm(
+    runner: dict[str, Any],
+    vm_names: list[str],
+    exclude_vm_names: set[str] | None = None,
+) -> bool:
+    return _matched_vm_for_runner(runner, vm_names, exclude_vm_names=exclude_vm_names) is not None
+
+
+def _run_gh_api(
+    args: list[str],
+    *,
+    timeout: int = 30,
+    github_host: str | None = None,
+) -> tuple[subprocess.CompletedProcess[str] | None, str | None]:
+    cmd = ["gh", "api"]
+    host = (github_host or "").strip()
+    if host:
+        if not GITHUB_HOST_RE.match(host):
+            raise ValueError(f"Invalid GitHub hostname: '{github_host}'")
+        cmd.extend(["--hostname", host])
+    cmd.extend(args)
+    try:
+        res = _run_cmd(cmd, timeout=timeout)
+        return res, None
+    except FileNotFoundError:
+        return None, "gh CLI is not installed; skipping GitHub runner deregistration"
+    except subprocess.TimeoutExpired:
+        return None, f"gh api timed out after {timeout}s"
+
+
+def _list_github_org_runners(
+    github_org: str,
+    *,
+    github_host: str | None = None,
+) -> tuple[list[dict[str, Any]], str | None]:
+    res, run_err = _run_gh_api(
+        ["--paginate", "--slurp", f"orgs/{github_org}/actions/runners?per_page=100"],
+        timeout=30,
+        github_host=github_host,
+    )
+    if run_err:
+        return [], run_err
+    assert res is not None
+    if res.returncode != 0:
+        err = (res.stderr or res.stdout or f"gh api exited {res.returncode}").strip()
+        return [], err
+    try:
+        payload = json.loads(res.stdout or "[]")
+    except ValueError as exc:
+        return [], f"invalid JSON from gh api: {exc}"
+    pages = payload if isinstance(payload, list) else [payload]
+    runners: list[dict[str, Any]] = []
+    for page in pages:
+        if isinstance(page, dict):
+            for item in page.get("runners") or []:
+                if isinstance(item, dict):
+                    runners.append(item)
+    return runners, None
+
+
+def _deregister_github_runners_for_vms(
+    *,
+    vm_names: list[str],
+    github_org: str,
+    github_host: str | None = None,
+    drain_timeout_seconds: int = 0,
+    force_deregister_busy: bool = False,
+    dry_run: bool = False,
+    poll_interval_seconds: float = 5.0,
+    exclude_vm_names: set[str] | None = None,
+    allow_multi_target_delete: bool = False,
+) -> dict[str, Any]:
+    """Match, optionally drain, and deregister org GitHub Actions runners hosted on target VMs."""
+    org = (github_org or "").strip()
+    if not org or not GITHUB_ORG_RE.match(org):
+        raise ValueError(f"Invalid GitHub organization name: '{github_org}'")
+    eff_host = (github_host or "").strip()
+    if eff_host and not GITHUB_HOST_RE.match(eff_host):
+        raise ValueError(f"Invalid GitHub hostname: '{github_host}'")
+    host_arg = eff_host or None
+
+    summary: dict[str, Any] = {
+        "org": org,
+        "dry_run": dry_run,
+        "matched": [],
+        "deregistered": [],
+        "skipped_busy": [],
+        "skipped_busy_vms": [],
+        "errors": [],
+    }
+    if eff_host:
+        summary["host"] = eff_host
+    if not vm_names:
+        return summary
+
+    def _delete_runner(r: dict[str, Any], deleted_keys: set[Any]) -> tuple[str, str | None]:
+        rname = str(r.get("name") or "")
+        rid = r.get("id")
+        rkey = rid if rid is not None else ("name", rname)
+        if rkey in deleted_keys:
+            return "deleted", None
+        if rid is None:
+            summary["errors"].append(f"{rname or '<unnamed>'}: missing runner id")
+            deleted_keys.add(rkey)
+            return "missing_id", None
+        del_res, del_err = _run_gh_api(
+            ["-X", "DELETE", f"orgs/{org}/actions/runners/{rid}"],
+            timeout=20,
+            github_host=host_arg,
+        )
+        if del_err:
+            return "failed", del_err
+        if del_res is not None and del_res.returncode == 0:
+            summary["deregistered"].append(rname)
+            deleted_keys.add(rkey)
+            return "deleted", None
+        msg = (del_res.stderr or del_res.stdout).strip() if del_res is not None else "unknown error"
+        return "failed", msg
+
+    matched_by_key: dict[Any, dict[str, Any]] = {}
+    deleted_keys: set[Any] = set()
+
+    def _collect_matches(
+        runners_list: list[dict[str, Any]],
+    ) -> tuple[
+        list[tuple[dict[str, Any], list[str]]],
+        list[tuple[dict[str, Any], list[str]]],
+        list[tuple[dict[str, Any], list[str]]],
+    ]:
+        idle_pairs: list[tuple[dict[str, Any], list[str]]] = []
+        busy_pairs: list[tuple[dict[str, Any], list[str]]] = []
+        ambiguous_busy_pairs: list[tuple[dict[str, Any], list[str]]] = []
+        for r in runners_list:
+            state, owner_vms = _classify_runner_vm_ownership(
+                r,
+                vm_names,
+                exclude_vm_names=exclude_vm_names,
+                allow_multi_target_owned=allow_multi_target_delete,
+            )
+            if state == "none" or not owner_vms:
+                continue
+            rname = str(r.get("name") or "")
+            rid = r.get("id")
+            rkey = rid if rid is not None else ("name", rname)
+            is_busy_online = r.get("status") == "online" and bool(r.get("busy"))
+            if state == "ambiguous":
+                if is_busy_online:
+                    matched_by_key[rkey] = {
+                        "id": rid,
+                        "name": rname,
+                        "status": str(r.get("status") or ""),
+                        "busy": True,
+                        "vm": owner_vms[0],
+                        "candidate_vms": list(owner_vms),
+                        "ambiguous": True,
+                    }
+                    ambiguous_busy_pairs.append((r, owner_vms))
+                elif rkey in matched_by_key:
+                    matched_by_key[rkey]["status"] = str(r.get("status") or "")
+                    matched_by_key[rkey]["busy"] = bool(r.get("busy"))
+                continue
+            matched_by_key[rkey] = {
+                "id": rid,
+                "name": rname,
+                "status": str(r.get("status") or ""),
+                "busy": bool(r.get("busy")),
+                "vm": owner_vms[0],
+            }
+            if len(owner_vms) > 1:
+                matched_by_key[rkey]["candidate_vms"] = list(owner_vms)
+            if rkey in deleted_keys:
+                continue
+            if is_busy_online:
+                busy_pairs.append((r, owner_vms))
+            else:
+                idle_pairs.append((r, owner_vms))
+        return idle_pairs, busy_pairs, ambiguous_busy_pairs
+
+    def _delete_idle_pairs(
+        idle_list: list[tuple[dict[str, Any], list[str]]],
+    ) -> list[tuple[dict[str, Any], list[str]]]:
+        """Delete idle runners; recheck failures so runners that turned busy during DELETE enter drain/preservation."""
+        failures: list[tuple[dict[str, Any], list[str], str]] = []
+        for r, owner_vms in idle_list:
+            outcome, err_msg = _delete_runner(r, deleted_keys)
+            if outcome == "failed":
+                failures.append((r, owner_vms, err_msg or "unknown error"))
+        if not failures:
+            return []
+
+        fresh_runners, relist_err = _list_github_org_runners(org, github_host=host_arg)
+        newly_busy: list[tuple[dict[str, Any], list[str]]] = []
+        if relist_err:
+            summary["errors"].append(relist_err)
+            for r, owner_vms, err_msg in failures:
+                rname = str(r.get("name") or "")
+                rid = r.get("id")
+                rkey = rid if rid is not None else ("name", rname)
+                low = err_msg.lower()
+                if any(tok in low for tok in ("running a job", "busy", "422", "unprocessable")):
+                    if rkey in matched_by_key:
+                        matched_by_key[rkey]["busy"] = True
+                    newly_busy.append((r, owner_vms))
+                else:
+                    summary["errors"].append(f"{rname} ({rid}): {err_msg}")
+            return newly_busy
+
+        fresh_by_id = {fr.get("id"): fr for fr in fresh_runners if fr.get("id") is not None}
+        fresh_by_name = {str(fr.get("name") or ""): fr for fr in fresh_runners if fr.get("name")}
+        for r, owner_vms, err_msg in failures:
+            rname = str(r.get("name") or "")
+            rid = r.get("id")
+            rkey = rid if rid is not None else ("name", rname)
+            fr = fresh_by_id.get(rid) if rid is not None else fresh_by_name.get(rname)
+            if fr is None:
+                deleted_keys.add(rkey)
+                continue
+            if fr.get("status") == "online" and bool(fr.get("busy")):
+                entry: dict[str, Any] = {
+                    "id": fr.get("id"),
+                    "name": str(fr.get("name") or rname),
+                    "status": "online",
+                    "busy": True,
+                    "vm": owner_vms[0],
+                }
+                if len(owner_vms) > 1:
+                    entry["candidate_vms"] = list(owner_vms)
+                matched_by_key[rkey] = entry
+                newly_busy.append((fr, owner_vms))
+            else:
+                summary["errors"].append(f"{rname} ({rid}): {err_msg}")
+        return newly_busy
+
+    def _merge_busy_pairs(
+        existing: list[tuple[dict[str, Any], list[str]]],
+        extra: list[tuple[dict[str, Any], list[str]]],
+    ) -> list[tuple[dict[str, Any], list[str]]]:
+        if not extra:
+            return existing
+        merged: list[tuple[dict[str, Any], list[str]]] = []
+        seen_keys: set[Any] = set()
+        for r, owner_vms in existing + extra:
+            rname = str(r.get("name") or "")
+            rid = r.get("id")
+            rkey = rid if rid is not None else ("name", rname)
+            if rkey not in seen_keys:
+                seen_keys.add(rkey)
+                merged.append((r, owner_vms))
+        return merged
+
+    runners, list_err = _list_github_org_runners(org, github_host=host_arg)
+    if list_err:
+        summary["errors"].append(list_err)
+        return summary
+
+    idle_pairs, busy_pairs, ambiguous_busy_pairs = _collect_matches(runners)
+    if dry_run:
+        summary["matched"] = list(matched_by_key.values())
+        return summary
+
+    busy_pairs = _merge_busy_pairs(busy_pairs, _delete_idle_pairs(idle_pairs))
+
+    if (busy_pairs or ambiguous_busy_pairs) and drain_timeout_seconds > 0:
+        deadline = time.monotonic() + max(0, int(drain_timeout_seconds))
+        while busy_pairs or ambiguous_busy_pairs:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            time.sleep(min(float(poll_interval_seconds), max(0.05, remaining)))
+            runners, list_err = _list_github_org_runners(org, github_host=host_arg)
+            if list_err:
+                summary["errors"].append(list_err)
+                break
+            idle_pairs, busy_pairs, ambiguous_busy_pairs = _collect_matches(runners)
+            busy_pairs = _merge_busy_pairs(busy_pairs, _delete_idle_pairs(idle_pairs))
+
+    skipped_busy_vms_set: set[str] = set()
+    for r, owner_vms in busy_pairs:
+        rname = str(r.get("name") or "")
+        rid = r.get("id")
+        if force_deregister_busy:
+            outcome, err_msg = _delete_runner(r, deleted_keys)
+            if outcome == "failed":
+                summary["errors"].append(f"{rname} ({rid}): {err_msg}")
+        else:
+            if rname and rname not in summary["skipped_busy"]:
+                summary["skipped_busy"].append(rname)
+            skipped_busy_vms_set.update(owner_vms)
+    for r, owner_vms in ambiguous_busy_pairs:
+        rname = str(r.get("name") or "")
+        if not force_deregister_busy:
+            if rname and rname not in summary["skipped_busy"]:
+                summary["skipped_busy"].append(rname)
+            skipped_busy_vms_set.update(owner_vms)
+
+    summary["matched"] = list(matched_by_key.values())
+    summary["skipped_busy_vms"] = sorted(skipped_busy_vms_set)
+    return summary
+
+
+def _wait_for_rest_operation(
+    proj: str,
+    zone: str,
+    op_name: str,
+    *,
+    timeout_seconds: int = 60,
+    poll_interval_seconds: float = 2.0,
+) -> tuple[str, str | None]:
+    """Poll a GCE zone operation until DONE or timeout; returns ('done'|'failed'|'pending', error_or_none)."""
+    if not op_name:
+        return "done", None
+    q_proj = urllib.parse.quote(proj, safe="")
+    q_zone = urllib.parse.quote(zone, safe="")
+    q_op = urllib.parse.quote(op_name, safe="")
+    deadline = time.monotonic() + max(0, int(timeout_seconds))
+    while True:
+        try:
+            op = _https_json_request(
+                "compute.googleapis.com",
+                f"/compute/v1/projects/{q_proj}/zones/{q_zone}/operations/{q_op}",
+                method="GET",
+                timeout=15,
+            )
+            if isinstance(op, dict) and op.get("status") == "DONE":
+                if op.get("error"):
+                    return "failed", f"zone operation {op_name} failed: {op['error']}"
+                return "done", None
+        except RuntimeError as exc:
+            if "(404)" in str(exc):
+                return "done", None
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return "pending", f"zone operation {op_name} wait error: {exc}"
+        except Exception as exc:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return "pending", f"zone operation {op_name} wait error: {exc}"
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return "pending", f"zone operation {op_name} timed out after {timeout_seconds}s"
+        time.sleep(min(float(poll_interval_seconds), max(0.05, remaining)))
+
+
+def _merge_gh_cleanup(base: dict[str, Any], update: dict[str, Any], *, preserved_busy_vms: list[str]) -> None:
+    """Merge a post-deletion GitHub runner sweep summary into the initial cleanup summary."""
+    by_key: dict[Any, int] = {}
+    for idx, item in enumerate(base["matched"]):
+        key = item.get("id") if item.get("id") is not None else ("name", item.get("name"))
+        by_key[key] = idx
+    for item in update["matched"]:
+        key = item.get("id") if item.get("id") is not None else ("name", item.get("name"))
+        if key in by_key:
+            base["matched"][by_key[key]] = item
+        else:
+            by_key[key] = len(base["matched"])
+            base["matched"].append(item)
+    for rname in update["deregistered"]:
+        if rname not in base["deregistered"]:
+            base["deregistered"].append(rname)
+    dereg_set = set(base["deregistered"])
+    base["skipped_busy"] = sorted((set(base["skipped_busy"]) | set(update["skipped_busy"])) - dereg_set)
+    base["skipped_busy_vms"] = list(preserved_busy_vms)
+    base["errors"].extend(update["errors"])
+
+
+def _settle_ledger_instance(ledger: dict[str, Any], name: str) -> tuple[bool, float]:
+    """Mark a running ledger entry terminated and accrue spend; returns (changed, settled_usd)."""
+    entry = ledger.get("instances", {}).get(name)
+    if not isinstance(entry, dict) or entry.get("status") == "terminated":
+        return False, 0.0
+    hourly = float(entry.get("hourly_usd", 0.0))
+    launched_at = entry.get("launched_at")
+    elapsed_hours = 1.0 / 60.0
+    if launched_at:
+        try:
+            dt = datetime.strptime(launched_at, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+            elapsed_hours = max(1.0 / 60.0, (_utc_now() - dt).total_seconds() / 3600.0)
+        except ValueError:
+            # Fall back to minimum 1-minute billing increment when launched_at is malformed.
+            elapsed_hours = 1.0 / 60.0
+    settled_usd = round(hourly * elapsed_hours, 5)
+    ledger["accrued_spend_usd"] = round(float(ledger.get("accrued_spend_usd", 0.0)) + settled_usd, 5)
+    entry["status"] = "terminated"
+    entry["terminated_at"] = _utc_iso()
+    entry["settled_usd"] = settled_usd
+    return True, settled_usd
+
+
 def terminate_gcp_spot_instances(
     *,
     names: list[str],
@@ -5085,15 +5598,28 @@ def terminate_gcp_spot_instances(
     allow_spot: bool = True,
     wait: bool = False,
     project: str | None = None,
+    deregister_github_runners: bool = False,
+    github_org: str | None = None,
+    github_host: str | None = None,
+    drain_timeout_seconds: int = 0,
+    force_deregister_busy: bool = False,
     confirm: bool = False,
 ) -> dict[str, Any]:
     """Safely terminate plugin-managed, prefix-authorized, or Spot VMs in parallel (fast non-blocking REST delete by default)."""
     if not names:
         raise ValueError("At least one instance name is required")
+    eff_gh_org = (github_org or "").strip()
+    if deregister_github_runners and not eff_gh_org:
+        raise ValueError("github_org is required when deregister_github_runners=True")
+    eff_gh_host = (github_host or "").strip()
+    if deregister_github_runners and eff_gh_host and not GITHUB_HOST_RE.match(eff_gh_host):
+        raise ValueError(f"Invalid GitHub hostname: '{github_host}'")
+    gh_host_arg = eff_gh_host or None
 
     proj = resolve_gcp_project(project)
     live = list_gcp_instances(project=proj, managed_only=False)
     by_name = {vm["name"]: vm for vm in live["instances"]}
+    other_live_vms = set(by_name.keys()) - set(names)
     prefixes = [p.lower() for p in (allow_prefixes or []) if p]
 
     targets: list[dict[str, Any]] = []
@@ -5101,7 +5627,7 @@ def terminate_gcp_spot_instances(
     for name in names:
         vm = by_name.get(name)
         if vm is None:
-            if len(names) > 1:
+            if len(names) > 1 or deregister_github_runners:
                 already_gone.append(name)
                 continue
             raise ValueError(f"Instance '{name}' not found in project '{proj}'")
@@ -5121,11 +5647,11 @@ def terminate_gcp_spot_instances(
             }
         )
 
-    if not targets:
+    if not targets and not (deregister_github_runners and already_gone):
         raise ValueError(f"Instance(s) not found in project '{proj}': {', '.join(already_gone)}")
 
     if not confirm:
-        return {
+        dry_res: dict[str, Any] = {
             "status": "dry_run",
             "confirm": False,
             "project": proj,
@@ -5133,19 +5659,107 @@ def terminate_gcp_spot_instances(
             "already_gone": already_gone,
             "message": "Pass confirm=True to delete these Spot instances and their attached disks.",
         }
+        if deregister_github_runners:
+            dry_res["github_runner_cleanup"] = _deregister_github_runners_for_vms(
+                vm_names=[t["name"] for t in targets] + already_gone,
+                github_org=eff_gh_org,
+                github_host=gh_host_arg,
+                drain_timeout_seconds=drain_timeout_seconds,
+                force_deregister_busy=force_deregister_busy,
+                dry_run=True,
+                exclude_vm_names=other_live_vms,
+            )
+        return dry_res
+
+    gh_cleanup: dict[str, Any] | None = None
+    preserved_busy_vms: list[str] = []
+    if deregister_github_runners and targets:
+        gh_cleanup = _deregister_github_runners_for_vms(
+            vm_names=[t["name"] for t in targets],
+            github_org=eff_gh_org,
+            github_host=gh_host_arg,
+            drain_timeout_seconds=drain_timeout_seconds,
+            force_deregister_busy=force_deregister_busy,
+            dry_run=False,
+            exclude_vm_names=other_live_vms,
+        )
+        preserved_busy_vms = list(gh_cleanup.get("skipped_busy_vms") or [])
+    elif deregister_github_runners:
+        gh_cleanup = {
+            "org": eff_gh_org,
+            "dry_run": False,
+            "matched": [],
+            "deregistered": [],
+            "skipped_busy": [],
+            "skipped_busy_vms": [],
+            "errors": [],
+        }
+        if gh_host_arg:
+            gh_cleanup["host"] = gh_host_arg
+
+    preserved_set = set(preserved_busy_vms)
+    delete_targets = [t for t in targets if t["name"] not in preserved_set]
+
+    if not delete_targets:
+        ledger = load_ledger()
+        ledger_changed = False
+        if already_gone:
+            for nm in already_gone:
+                changed, _ = _settle_ledger_instance(ledger, nm)
+                if changed:
+                    ledger_changed = True
+            if ledger_changed:
+                save_ledger(ledger)
+            with _FLEET_VM_LOCK:
+                _FLEET_VM_CACHE.clear()
+            for nm in already_gone:
+                update_host_registry_entry(nm, remove=True)
+            _prune_ssh_config_aliases(already_gone)
+            cleanup_ssh_known_hosts(
+                hostnames=[h for nm in already_gone for h in (nm, f"spot-{nm}")],
+                ips=[],
+            )
+            if deregister_github_runners and gh_cleanup is not None:
+                post_cleanup = _deregister_github_runners_for_vms(
+                    vm_names=already_gone,
+                    github_org=eff_gh_org,
+                    github_host=gh_host_arg,
+                    drain_timeout_seconds=0,
+                    force_deregister_busy=force_deregister_busy,
+                    dry_run=False,
+                    exclude_vm_names=other_live_vms | preserved_set,
+                    allow_multi_target_delete=True,
+                )
+                _merge_gh_cleanup(gh_cleanup, post_cleanup, preserved_busy_vms=preserved_busy_vms)
+        skipped_res: dict[str, Any] = {
+            "status": "skipped_busy" if preserved_busy_vms else "terminated",
+            "confirm": True,
+            "async": False,
+            "project": proj,
+            "deleted": [],
+            "already_gone": already_gone,
+            "budget": summarize_budget(ledger),
+        }
+        if gh_cleanup is not None:
+            skipped_res["skipped_busy_vms"] = preserved_busy_vms
+            skipped_res["github_runner_cleanup"] = gh_cleanup
+        return skipped_res
 
     use_rest = (not wait) and (live.get("source") == "rest")
 
-    def _delete_one(t: dict[str, Any]) -> tuple[dict[str, Any], subprocess.CompletedProcess[str]]:
+    def _delete_one(t: dict[str, Any]) -> tuple[dict[str, Any], subprocess.CompletedProcess[str], str | None]:
         if use_rest:
             try:
-                _delete_instance_via_rest(
+                op = _delete_instance_via_rest(
                     proj,
                     t["zone"],
                     t["name"],
                     non_autodelete_disks=t.get("non_autodelete_disks"),
                 )
-                return t, subprocess.CompletedProcess(args=["rest_delete", t["name"]], returncode=0, stdout="", stderr="")
+                op_name = None
+                if isinstance(op, dict) and op.get("name") and op.get("status") != "DONE":
+                    op_name = str(op["name"])
+                return t, subprocess.CompletedProcess(args=["rest_delete", t["name"]], returncode=0, stdout="", stderr=""), op_name
             except Exception:
                 pass
         res = _run_cmd(
@@ -5162,39 +5776,62 @@ def terminate_gcp_spot_instances(
             ],
             timeout=120,
         )
-        return t, res
+        return t, res, None
 
-    results: list[tuple[dict[str, Any], subprocess.CompletedProcess[str]]] = []
-    with ThreadPoolExecutor(max_workers=min(8, len(targets))) as pool:
-        results = list(pool.map(_delete_one, targets))
+    results: list[tuple[dict[str, Any], subprocess.CompletedProcess[str], str | None]] = []
+    with ThreadPoolExecutor(max_workers=min(8, len(delete_targets))) as pool:
+        results = list(pool.map(_delete_one, delete_targets))
 
     ledger = load_ledger()
+    ledger_changed = False
     deleted: list[dict[str, Any]] = []
+    pending_deletions: list[dict[str, Any]] = []
     errors: list[str] = []
-    for t, res in results:
+
+    ops_to_wait: list[tuple[str, str, str]] = (
+        [
+            (t["name"], t["zone"], op_name)
+            for t, res, op_name in results
+            if res.returncode == 0 and op_name
+        ]
+        if deregister_github_runners and use_rest
+        else []
+    )
+    op_outcomes: dict[str, tuple[str, str | None]] = {}
+    if ops_to_wait:
+        with ThreadPoolExecutor(max_workers=min(8, len(ops_to_wait))) as pool:
+            op_outcomes = dict(
+                pool.map(
+                    lambda triple: (triple[0], _wait_for_rest_operation(proj, triple[1], triple[2])),
+                    ops_to_wait,
+                )
+            )
+
+    for t, res, _op_name in results:
         if res.returncode != 0:
             errors.append(f"{t['name']}: {res.stderr.strip() or res.stdout.strip()}")
             continue
-        entry = ledger.get("instances", {}).get(t["name"])
-        settled_usd = 0.0
-        if isinstance(entry, dict):
-            hourly = float(entry.get("hourly_usd", 0.0))
-            launched_at = entry.get("launched_at")
-            elapsed_hours = 1.0 / 60.0
-            if launched_at:
-                try:
-                    dt = datetime.strptime(launched_at, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
-                    elapsed_hours = max(1.0 / 60.0, (_utc_now() - dt).total_seconds() / 3600.0)
-                except ValueError:
-                    pass
-            settled_usd = round(hourly * elapsed_hours, 5)
-            ledger["accrued_spend_usd"] = round(float(ledger.get("accrued_spend_usd", 0.0)) + settled_usd, 5)
-            entry["status"] = "terminated"
-            entry["terminated_at"] = _utc_iso()
-            entry["settled_usd"] = settled_usd
+        op_state, op_err = op_outcomes.get(t["name"], ("done", None))
+        if op_state == "failed":
+            errors.append(f"{t['name']}: {op_err}")
+            continue
+        if op_state == "pending":
+            pending_deletions.append({"name": t["name"], "zone": t["zone"], "ip": t.get("ip", "")})
+            if gh_cleanup is not None and op_err:
+                gh_cleanup["errors"].append(op_err)
+            continue
+        changed, settled_usd = _settle_ledger_instance(ledger, t["name"])
+        if changed:
+            ledger_changed = True
         deleted.append({"name": t["name"], "zone": t["zone"], "ip": t.get("ip", ""), "settled_usd": settled_usd})
 
-    save_ledger(ledger)
+    for nm in already_gone:
+        changed, _ = _settle_ledger_instance(ledger, nm)
+        if changed:
+            ledger_changed = True
+
+    if deleted or ledger_changed:
+        save_ledger(ledger)
     cleanup_names = [d["name"] for d in deleted] + already_gone
     if cleanup_names:
         with _FLEET_VM_LOCK:
@@ -5213,15 +5850,38 @@ def terminate_gcp_spot_instances(
         cleanup_ssh_known_hosts(hostnames=del_hosts, ips=del_ips)
     if errors:
         raise RuntimeError(f"Failed to delete {len(errors)} instance(s): {'; '.join(errors)}")
-    return {
-        "status": "terminated",
+
+    waited_for_ops = bool(op_outcomes) and not pending_deletions
+    if deregister_github_runners and gh_cleanup is not None:
+        sweep_names = cleanup_names + [p["name"] for p in pending_deletions]
+        if sweep_names:
+            post_cleanup = _deregister_github_runners_for_vms(
+                vm_names=sweep_names,
+                github_org=eff_gh_org,
+                github_host=gh_host_arg,
+                drain_timeout_seconds=15 if use_rest else 0,
+                force_deregister_busy=force_deregister_busy,
+                dry_run=False,
+                exclude_vm_names=other_live_vms | preserved_set,
+                allow_multi_target_delete=not pending_deletions,
+            )
+            _merge_gh_cleanup(gh_cleanup, post_cleanup, preserved_busy_vms=preserved_busy_vms)
+
+    result: dict[str, Any] = {
+        "status": "pending" if pending_deletions else "terminated",
         "confirm": True,
-        "async": use_rest,
+        "async": (use_rest and not waited_for_ops) or bool(pending_deletions),
         "project": proj,
         "deleted": deleted,
         "already_gone": already_gone,
         "budget": summarize_budget(ledger),
     }
+    if pending_deletions:
+        result["pending_deletions"] = pending_deletions
+    if gh_cleanup is not None:
+        result["skipped_busy_vms"] = preserved_busy_vms
+        result["github_runner_cleanup"] = gh_cleanup
+    return result
 
 
 def evaluate_queue_scaling(
@@ -5311,11 +5971,17 @@ def evaluate_queue_scaling(
             target_delta = -1
             reason = f"Queue empty, 0 active tokens, and idle {idle_minutes}m >= {scale_down_idle_minutes}m; targeting unpinned non-floor {victim['name']}."
             if confirm and not demo_mode:
+                gh_org, gh_host = _extract_github_target_from_runner_cfg(github_runner)
+                can_deregister_gh = bool(gh_org and shutil.which("gh"))
                 action_preview = terminate_gcp_spot_instances(
                     names=[victim["name"]],
                     zone=victim.get("zone"),
                     allow_prefixes=["spot-"],
                     project=project,
+                    deregister_github_runners=can_deregister_gh,
+                    github_org=gh_org if can_deregister_gh else None,
+                    github_host=gh_host if can_deregister_gh else None,
+                    drain_timeout_seconds=min(300, max(0, int(scale_down_idle_minutes)) * 60) if can_deregister_gh else 0,
                     confirm=True,
                 )
             else:

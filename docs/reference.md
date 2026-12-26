@@ -13,7 +13,7 @@
 | `spot_ssh_config` | Generate `Host <prefix><name> <name>` OpenSSH config, sync all active hosts, clean stale `known_hosts`, and test SSH | Optional config write |
 | `spot_configure_sshd` | Preview or dynamically apply `/etc/ssh/sshd_config.d/99-spot-native.conf` and pubkeys with `sshd -t` | With `confirm: true` |
 | `spot_ssh_exec` | Preview or execute commands across running Spot VMs over SSH or `gcloud compute ssh` | With `confirm: true` |
-| `spot_terminate` | Preview or delete managed, prefix-authorized, or Spot VMs in parallel | With `confirm: true` |
+| `spot_terminate` | Preview or delete managed, prefix-authorized, or Spot VMs in parallel with optional GitHub runner drain and deregistration | With `confirm: true` |
 | `spot_sweep_disks` | Preview or delete unattached orphan GCE disks | With `confirm: true` |
 | `spot_ops_telemetry` | Query 120-second Ops Agent metrics (CPU, Load, Memory, Swap, Disk, IOPS, Network), Logging, serial logs, or SSH live probe | No |
 | `spot_install_ops_agent` | Preview or install `google-cloud-ops-agent` (120-second `hostmetrics`) in parallel over SSH | With `confirm: true` |
